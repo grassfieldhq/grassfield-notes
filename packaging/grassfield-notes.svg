@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="4.571 4.571 118.857 118.857">
+  <!-- Grassfield Notes: a closed notebook with three blades of grass on its cover, on a tile of red earth (Grassfield's icon
+       grammar: one tile, a light from the top, one drawing; brand.terre). Original drawing, nothing traced. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#BE6A50"/>
+      <stop offset="1" stop-color="#833A28"/>
+    </linearGradient>
+  </defs>
+  <rect x="12" y="12" width="104" height="104" rx="23.4" fill="url(#tile)"/>
+  <rect x="12.5" y="12.5" width="103" height="103" rx="22.9" fill="none" stroke="#FFFFFF" stroke-opacity=".35"/>
+  <rect x="35" y="30.5" width="60" height="72" rx="8" fill="#000000" fill-opacity=".18"/>
+  <rect x="34" y="28" width="60" height="72" rx="8" fill="#FBF6E9"/>
+  <path d="M42 28H48V100H42A8 8 0 0 1 34 92V36A8 8 0 0 1 42 28Z" fill="#E7C87A"/>
+  <path d="M71 80C71 66 71 60 71 47M62 80C62 70 60.5 63 55.5 57M80 80C80 70 81.5 63 86.5 57" fill="none" stroke="#27723F" stroke-width="6" stroke-linecap="round"/>
+</svg>

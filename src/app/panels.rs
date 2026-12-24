@@ -1,25 +1,25 @@
 //! Info panel, tag renaming, confirmations, toasts and the screenshot option.
 
 use super::*;
+use crate::symbols::Symbol;
 
 impl GrassApp {
     pub(super) fn info_panel(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(crate::i18n::tr("Infos"))
-                    .font(FontId::new(16.0, FontFamily::Name("bold".into())))
-                    .color(t.text),
-            );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(egui::Button::new(egui::RichText::new("✖").size(12.0).color(t.muted)).frame(false)).clicked()
-                {
-                    self.show_info = false;
-                }
-            });
+        let room = chrome::bar(ui, &t, chrome::Column { first: false, last: true, margin: 16.0 });
+        let mut bar = ui
+            .new_child(egui::UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center)).id_salt("i"));
+        bar.add_space(4.0);
+        bar.label(
+            egui::RichText::new(crate::i18n::tr("Infos"))
+                .font(FontId::new(15.0, FontFamily::Name("bold".into())))
+                .color(t.text),
+        );
+        bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if chrome::small(ui, &t, Symbol::CloseGlyph, crate::i18n::tr("Fermer")).clicked() {
+                self.show_info = false;
+            }
         });
-        ui.add_space(8.0);
         let Some(n) = self.selected.and_then(|id| self.lib.get(id)).cloned() else {
             ui.label(egui::RichText::new(crate::i18n::tr("Aucune note")).color(t.muted));
             return;
@@ -101,10 +101,7 @@ impl GrassApp {
             for b in back {
                 let title = self.lib.get(b).map(|x| x.title()).unwrap_or_default();
                 if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(format!("‹ {title}")).size(12.5).color(t.accent_text))
-                            .frame(false),
-                    )
+                    .add(egui::Button::new(egui::RichText::new(&title).size(12.5).color(t.accent_text)).frame(false))
                     .clicked()
                 {
                     self.actions.push(Action::Select(b));

@@ -1,6 +1,7 @@
 //! Strip of attached documents (scans, images, PDFs) under the note.
 
 use super::*;
+use crate::symbols::Symbol;
 
 impl GrassApp {
     pub(super) fn attachments_bar(&mut self, ui: &mut egui::Ui, id: u64, trashed: bool) {
@@ -17,9 +18,10 @@ impl GrassApp {
             .resizable(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    chrome::inline(ui, Symbol::Paperclip, 15.0, t.muted);
                     ui.label(
                         egui::RichText::new(crate::i18n::trf(
-                            "📎 Documents joints ({0})",
+                            "Documents joints ({0})",
                             &[("0", &list.len() as &dyn std::fmt::Display)],
                         ))
                         .font(FontId::new(12.5, FontFamily::Name("bold".into())))

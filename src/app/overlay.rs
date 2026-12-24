@@ -79,8 +79,8 @@ pub(super) fn paint(ui: &egui::Ui, inp: &Input) -> Output {
                     Pos2::new(a.x + size * 0.43, a.y + size * 0.70),
                     Pos2::new(a.x + size * 0.77, a.y + size * 0.32),
                 ];
-                painter.line_segment([pts[0], pts[1]], Stroke::new(2.0, Color32::WHITE));
-                painter.line_segment([pts[1], pts[2]], Stroke::new(2.0, Color32::WHITE));
+                painter.line_segment([pts[0], pts[1]], Stroke::new(2.0, t.on_accent));
+                painter.line_segment([pts[1], pts[2]], Stroke::new(2.0, t.on_accent));
             } else {
                 painter.rect_stroke(bx, 4.0, Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);
             }

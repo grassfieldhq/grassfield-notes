@@ -1,51 +1,67 @@
 //! Left sidebar: sections and the tag tree.
 
 use super::*;
+use crate::symbols::{self, Symbol};
 
 impl GrassApp {
+    /// A row of a sidebar, `Grassfield.Ui`'s `SidebarRow`: 32 high, its symbol in one ink,
+    /// filled with the accent when selected (paler in a window behind the others).
     pub(super) fn sidebar_row(
         ui: &mut egui::Ui,
         t: &Theme,
-        icon: &str,
+        symbol: Symbol,
         label: &str,
         count: Option<usize>,
         selected: bool,
         indent: f32,
     ) -> egui::Response {
         let w = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::ListBoxOption, true, selected, label));
         let p = ui.painter().clone();
+        let lit = selected && ui.input(|i| i.focused);
         if selected {
-            p.rect_filled(rect, 7.0, t.sidebar_selected);
+            p.rect_filled(rect, chrome::ROW_RADIUS, if lit { t.row } else { t.sidebar_selected });
         } else if resp.hovered() {
-            p.rect_filled(rect, 7.0, t.sidebar_selected.gamma_multiply(0.5));
+            p.rect_filled(rect, chrome::ROW_RADIUS, t.sidebar_text.gamma_multiply(0.06));
         }
-        let icon_color = if selected { t.accent } else { t.sidebar_muted };
-        p.text(
-            Pos2::new(rect.left() + 12.0 + indent, rect.center().y),
-            Align2::LEFT_CENTER,
-            icon,
-            FontId::proportional(14.0),
-            icon_color,
-        );
-        let label_font =
-            if selected { FontId::new(14.0, FontFamily::Name("bold".into())) } else { FontId::proportional(14.0) };
-        let galley = p.layout_no_wrap(label.to_string(), label_font, t.sidebar_text);
-        let gpos = Pos2::new(rect.left() + 34.0 + indent, rect.center().y - galley.size().y / 2.0);
-        let clipped = p.with_clip_rect(Rect::from_min_max(rect.min, Pos2::new(rect.right() - 34.0, rect.max.y)));
-        clipped.galley(gpos, galley, t.sidebar_text);
-        if let Some(c) = count {
-            if c > 0 {
-                p.text(
-                    Pos2::new(rect.right() - 12.0, rect.center().y),
-                    Align2::RIGHT_CENTER,
-                    c.to_string(),
-                    FontId::proportional(12.0),
-                    t.sidebar_muted,
-                );
-            }
-        }
+        let ink = if lit { t.row_ink } else { t.sidebar_text };
+        let quiet = if lit { t.row_ink } else { t.sidebar_muted };
+        let icon = Pos2::new(rect.left() + 18.0 + indent, rect.center().y);
+        symbols::paint(&p, Rect::from_center_size(icon, Vec2::splat(17.0)), symbol, quiet);
+        let count = count.filter(|c| *c > 0).map(|c| {
+            p.text(
+                Pos2::new(rect.right() - 10.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                c.to_string(),
+                FontId::proportional(12.0),
+                quiet,
+            )
+        });
+        let left = rect.left() + 36.0 + indent;
+        let room = count.map_or(rect.right() - 10.0, |c| c.left() - 8.0) - left;
+        // (a name too long ends with "…")
+        let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), FontId::proportional(13.0), ink);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(room.max(20.0));
+        let g = p.layout_job(job);
+        p.galley(Pos2::new(left, rect.center().y - g.size().y / 2.0), g, ink);
+        chrome::focus_ring(ui, t, &resp, chrome::ROW_RADIUS);
         resp
+    }
+
+    /// The name of a part of the sidebar.
+    fn sidebar_header(ui: &mut egui::Ui, t: &Theme, label: &str) {
+        ui.add_space(14.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            ui.label(
+                egui::RichText::new(label)
+                    .font(FontId::new(11.0, FontFamily::Name("bold".into())))
+                    .extra_letter_spacing(0.66)
+                    .color(t.sidebar_muted),
+            );
+        });
+        ui.add_space(2.0);
     }
 
     pub(super) fn draw_logo(p: &egui::Painter, center: Pos2, t: &Theme) {
@@ -61,54 +77,55 @@ impl GrassApp {
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
         let full = ui.max_rect();
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.add_space(6.0);
-            let (r, _) = ui.allocate_exact_size(Vec2::new(26.0, 26.0), Sense::hover());
+        chrome::bar(ui, &t, chrome::Column { first: true, last: false, margin: 8.0 });
+        if !crate::system::grassfield() {
+            // (the desktop's title bar is above: the app's mark and name start the sidebar)
+            let at = Rect::from_center_size(
+                Pos2::new(full.left() + 18.0, full.top() + chrome::BAR / 2.0),
+                Vec2::splat(24.0),
+            );
             match self.icon_textures.get(self.lib.settings.icon % icons::ICONS.len()) {
                 Some(tex) => {
-                    ui.painter().image(
-                        tex.id(),
-                        r,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
+                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    ui.painter().image(tex.id(), at, uv, Color32::WHITE);
                 }
-                None => Self::draw_logo(ui.painter(), r.center(), &t),
+                None => Self::draw_logo(ui.painter(), at.center(), &t),
             }
-            ui.add_space(2.0);
-            ui.label(
-                egui::RichText::new("Grassfield Notes")
-                    .font(FontId::new(15.5, FontFamily::Name("bold".into())))
-                    .color(t.sidebar_text),
+            ui.painter().text(
+                Pos2::new(at.right() + 10.0, at.center().y),
+                Align2::LEFT_CENTER,
+                "Grassfield Notes",
+                FontId::new(15.0, FontFamily::Name("bold".into())),
+                t.sidebar_text,
             );
-        });
-        ui.add_space(14.0);
+        }
 
-        let entries: [(&str, Filter); 7] = [
-            ("📝", Filter::All),
-            ("📌", Filter::Pinned),
-            ("☑", Filter::Todo),
-            ("📅", Filter::Today),
-            ("🏷", Filter::Untagged),
-            ("📦", Filter::Archive),
-            ("🗑", Filter::Trash),
+        let entries: [(Symbol, Filter); 7] = [
+            (Symbol::Document, Filter::All),
+            (Symbol::Pin, Filter::Pinned),
+            (Symbol::Checklist, Filter::Todo),
+            (Symbol::Calendar, Filter::Today),
+            (Symbol::Tag, Filter::Untagged),
+            (Symbol::Archive, Filter::Archive),
+            (Symbol::Trash, Filter::Trash),
         ];
         egui::ScrollArea::vertical()
             .id_salt("sidebar-scroll")
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - 44.0).max(60.0))
+            .max_height((ui.available_height() - 46.0).max(60.0))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                for (icon, f) in entries.iter() {
+                for (symbol, f) in entries.iter() {
                     let count = self.lib.count(f);
-                    let resp = Self::sidebar_row(ui, &t, icon, &f.label(), Some(count), self.filter == *f, 0.0);
+                    let resp = Self::sidebar_row(ui, &t, *symbol, &f.label(), Some(count), self.filter == *f, 0.0);
                     if resp.clicked() {
                         self.actions.push(Action::SetFilter(f.clone()));
                     }
                     if *f == Filter::Trash && count > 0 {
                         resp.context_menu(|ui| {
-                            if ui.button(crate::i18n::tr("Vider la corbeille")).clicked() {
+                            ui.set_min_width(200.0);
+                            if chrome::menu_item(ui, &t, Symbol::Trash, crate::i18n::tr("Vider la corbeille")).clicked()
+                            {
                                 self.confirm_empty_trash = true;
                                 ui.close();
                             }
@@ -117,35 +134,17 @@ impl GrassApp {
                 }
                 // Markdown files opened on their own
                 if !self.files.is_empty() {
-                    ui.add_space(16.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(12.0);
-                        ui.label(
-                            egui::RichText::new(crate::i18n::tr("FICHIERS OUVERTS"))
-                                .font(FontId::new(11.0, FontFamily::Name("bold".into())))
-                                .color(t.sidebar_muted),
-                        );
-                    });
-                    ui.add_space(4.0);
+                    Self::sidebar_header(ui, &t, crate::i18n::tr("FICHIERS OUVERTS"));
                     let names: Vec<(usize, String)> =
                         self.files.iter().enumerate().map(|(k, f)| (k, f.name())).collect();
                     for (k, name) in names {
-                        let resp = Self::sidebar_row(ui, &t, "📄", &name, None, false, 0.0);
+                        let resp = Self::sidebar_row(ui, &t, Symbol::Document, &name, None, false, 0.0);
                         if resp.clicked() {
                             self.active_file = Some(k);
                         }
                     }
                 }
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        egui::RichText::new(crate::i18n::tr("TAGS"))
-                            .font(FontId::new(11.0, FontFamily::Name("bold".into())))
-                            .color(t.sidebar_muted),
-                    );
-                });
-                ui.add_space(4.0);
+                Self::sidebar_header(ui, &t, crate::i18n::tr("TAGS"));
                 let tags = self.lib.all_tags();
                 if tags.is_empty() {
                     ui.horizontal(|ui| {
@@ -181,7 +180,8 @@ impl GrassApp {
                     let f = Filter::Tag(tag.clone());
                     let count = self.lib.count(&f);
                     let indent = depth as f32 * 14.0;
-                    let resp = Self::sidebar_row(ui, &t, "#", name, Some(count), self.filter == f, indent);
+                    let resp =
+                        Self::sidebar_row(ui, &t, Symbol::NumberSign, name, Some(count), self.filter == f, indent);
                     if has_children {
                         let expanded = self.lib.expanded_tags.contains(tag);
                         let tri = Rect::from_center_size(
@@ -212,11 +212,14 @@ impl GrassApp {
                         self.actions.push(Action::SetFilter(f.clone()));
                     }
                     resp.context_menu(|ui| {
-                        if ui.button(crate::i18n::tr("Renommer le tag…")).clicked() {
+                        ui.set_min_width(220.0);
+                        if chrome::menu_item(ui, &t, Symbol::Pencil, crate::i18n::tr("Renommer le tag…")).clicked() {
                             self.actions.push(Action::StartRenameTag(tag.clone()));
                             ui.close();
                         }
-                        if ui.button(crate::i18n::tr("Retirer le tag des notes")).clicked() {
+                        if chrome::menu_item(ui, &t, Symbol::Trash, crate::i18n::tr("Retirer le tag des notes"))
+                            .clicked()
+                        {
                             self.actions.push(Action::DeleteTag(tag.clone()));
                             ui.close();
                         }
@@ -228,28 +231,10 @@ impl GrassApp {
         // bottom bar
         let bottom = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 40.0), full.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
-            ui.horizontal_centered(|ui| {
-                ui.add_space(4.0);
-                let b = ui.add(
-                    egui::Button::new(egui::RichText::new(crate::i18n::tr("⚙  Préférences")).color(t.sidebar_text))
-                        .frame(false),
-                );
-                if b.clicked() {
-                    self.show_settings = !self.show_settings;
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(6.0);
-                    let icon = if t.dark { "☀" } else { "🌙" };
-                    let b = ui
-                        .add(egui::Button::new(egui::RichText::new(icon).color(t.sidebar_text)).frame(false))
-                        .on_hover_text(crate::i18n::tr("Basculer clair / sombre"));
-                    if b.clicked() {
-                        let next = theme::all().iter().position(|th| th.dark != t.dark).unwrap_or(0);
-                        self.lib.settings.theme = next;
-                        self.dirty = true;
-                    }
-                });
-            });
+            let r = Self::sidebar_row(ui, &t, Symbol::Gear, crate::i18n::tr("Préférences"), None, false, 0.0);
+            if r.clicked() {
+                self.show_settings = !self.show_settings;
+            }
         });
     }
 }

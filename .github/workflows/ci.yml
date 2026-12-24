@@ -45,3 +45,5 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --check
+      - name: Icons are made from their drawings
+        run: python3 tools/symbols.py --check

@@ -1,6 +1,7 @@
 //! The Grassfield Notes window: sidebar, note list, editor and info panel.
 
 mod attachments;
+mod chrome;
 mod editor;
 mod files;
 mod imageedit;
@@ -114,7 +115,7 @@ pub struct GrassApp {
     focus_search: bool,
     rename_tag: Option<(String, String)>,
     confirm_empty_trash: bool,
-    applied_theme: Option<usize>,
+    applied_theme: Option<(usize, bool, crate::system::Look)>,
     frame_no: u64,
     screenshot: Option<PathBuf>,
     shot_done: Arc<AtomicBool>,
@@ -168,6 +169,11 @@ impl GrassApp {
         let persist = screenshot.is_none() && !other_instance;
         if persist {
             instance_lock::take();
+        }
+        if screenshot.is_none() {
+            crate::system::follow(_ctx);
+            crate::system::claim_titlebar();
+            crate::menubar::start(_ctx);
         }
         // pick the language before example notes are made
         crate::i18n::set(crate::i18n::system());
@@ -263,8 +269,8 @@ impl GrassApp {
             if let Ok(states) = std::env::var("GRASSFIELD_SHOT_STATE") {
                 for s in states.split(',') {
                     match s.trim() {
-                        "dark" => app.lib.settings.theme = 2,
-                        "night" => app.lib.settings.theme = 3,
+                        "dark" => app.lib.settings.choose_theme(theme::GRASSFIELD_DARK),
+                        "night" => app.lib.settings.choose_theme(3),
                         "info" => app.show_info = true,
                         "settings" => app.show_settings = true,
                         "lang" => {
@@ -345,7 +351,13 @@ impl GrassApp {
     }
 
     fn theme(&self) -> Theme {
-        theme::get(self.lib.settings.theme)
+        if self.lib.settings.follows_system() {
+            // (a picture for the documentation does not depend on the desktop it is taken on)
+            let look = if self.screenshot.is_some() { Default::default() } else { crate::system::look() };
+            theme::automatic(&look)
+        } else {
+            theme::get(self.lib.settings.theme)
+        }
     }
 
     fn mark_dirty(&mut self, ctx: &egui::Context) {
@@ -372,10 +384,17 @@ impl GrassApp {
     }
 
     fn apply_theme(&mut self, ctx: &egui::Context) {
-        if self.applied_theme == Some(self.lib.settings.theme) {
+        let now = (self.lib.settings.theme, self.lib.settings.follows_system(), crate::system::look());
+        if self.applied_theme == Some(now) {
             return;
         }
-        self.applied_theme = Some(self.lib.settings.theme);
+        self.applied_theme = Some(now);
+        // (the text of the open note is styled again in the new colours)
+        self.layout_cache = None;
+        self.line_cache = Default::default();
+        for f in &mut self.files {
+            f.cache = None;
+        }
         let t = self.theme();
         let mut v = if t.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         v.panel_fill = t.editor_bg;
@@ -386,6 +405,8 @@ impl GrassApp {
         v.selection.bg_fill = t.selection;
         v.selection.stroke = Stroke::new(1.0, t.accent);
         v.window_stroke = Stroke::new(1.0, t.border);
+        v.window_corner_radius = CornerRadius::same(17); // radius.sheet
+        v.menu_corner_radius = CornerRadius::same(12); // radius.menu
         v.text_cursor.stroke = Stroke::new(2.0, t.accent);
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, t.border);
         v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, t.text);
@@ -414,10 +435,11 @@ impl GrassApp {
         ctx.all_styles_mut(|s| {
             s.visuals = v.clone();
             s.spacing.item_spacing = Vec2::new(8.0, 6.0);
-            s.spacing.button_padding = Vec2::new(8.0, 4.0);
-            s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(14.0));
-            s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(14.0));
-            s.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.5));
+            s.spacing.button_padding = Vec2::new(12.0, 4.0);
+            s.spacing.interact_size.y = 24.0;
+            s.text_styles.insert(egui::TextStyle::Body, FontId::proportional(13.0));
+            s.text_styles.insert(egui::TextStyle::Button, FontId::proportional(13.0));
+            s.text_styles.insert(egui::TextStyle::Small, FontId::proportional(11.0));
             s.text_styles.insert(egui::TextStyle::Heading, FontId::new(19.0, FontFamily::Name("bold".into())));
         });
     }
@@ -977,6 +999,107 @@ impl GrassApp {
 
     // ------------------------------------------------------------------ shortcuts
 
+    /// What the desktop's menu bar shows, and what was chosen in it.
+    fn menu_commands(&mut self, ctx: &egui::Context) {
+        use crate::menubar::{self, Command as C};
+        let file = self.active_file.is_some();
+        let note = self.selected.filter(|_| !file).and_then(|id| self.lib.get(id)).filter(|n| !n.trashed);
+        let (pinned, archived) = note.map_or((false, false), |n| (n.pinned, n.archived));
+        let note = note.map(|n| n.id);
+        menubar::show(menubar::Look {
+            note: note.is_some() && !self.show_settings,
+            pinned,
+            archived,
+            file,
+            focus_mode: self.focus_mode,
+            info: self.show_info,
+            previews: self.lib.settings.show_previews,
+            language: crate::i18n::lang() as usize,
+        });
+        // (what a key does goes through the same path as the key)
+        let key =
+            |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let cmd = Modifiers::COMMAND;
+        for command in menubar::chosen() {
+            let event = match command {
+                C::Undo => key(Key::Z, cmd),
+                C::Redo => key(Key::Z, cmd | Modifiers::SHIFT),
+                C::Cut => egui::Event::Cut,
+                C::Copy => egui::Event::Copy,
+                C::SelectAll => key(Key::A, cmd),
+                C::SaveFile => key(Key::S, cmd),
+                C::CloseFile => key(Key::W, cmd),
+                C::Paste => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                    continue;
+                }
+                C::NewNote => {
+                    self.active_file = None;
+                    self.show_settings = false;
+                    self.actions.push(Action::NewNote);
+                    continue;
+                }
+                C::OpenFile => {
+                    self.actions.push(Action::PickFiles(Purpose::OpenFile));
+                    continue;
+                }
+                C::Import => {
+                    self.actions.push(Action::PickFiles(Purpose::Import));
+                    continue;
+                }
+                C::Scan => {
+                    self.actions.push(Action::PickFiles(Purpose::Scan));
+                    continue;
+                }
+                C::Attach => {
+                    self.actions.push(Action::PickFiles(Purpose::Attach));
+                    continue;
+                }
+                C::Find => {
+                    self.show_settings = false;
+                    self.focus_search = true;
+                    self.focus_mode = false;
+                    continue;
+                }
+                C::Format(i) => {
+                    self.apply_format(i);
+                    continue;
+                }
+                C::FocusMode => {
+                    self.focus_mode = !self.focus_mode;
+                    continue;
+                }
+                C::Info => {
+                    self.show_info = !self.show_info;
+                    continue;
+                }
+                C::Previews => {
+                    self.lib.settings.show_previews = !self.lib.settings.show_previews;
+                    self.mark_dirty(ctx);
+                    continue;
+                }
+                C::Settings => {
+                    self.show_settings = !self.show_settings;
+                    continue;
+                }
+                C::Pin | C::Sketch | C::Duplicate | C::Archive | C::Trash | C::Export => {
+                    if let Some(id) = note {
+                        self.actions.push(match command {
+                            C::Pin => Action::TogglePin(id),
+                            C::Sketch => Action::NewSketch(id),
+                            C::Duplicate => Action::Duplicate(id),
+                            C::Archive => Action::ToggleArchive(id),
+                            C::Trash => Action::Trash(id),
+                            _ => Action::Export(id, Format::Markdown),
+                        });
+                    }
+                    continue;
+                }
+            };
+            ctx.input_mut(|i| i.events.push(event));
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // Shift+Insert, Ctrl+Insert and Shift+Delete: the clipboard keys GTK and Qt honour (and the Emoji panel sends)
         textedit::legacy_clipboard_keys(ctx);
@@ -1066,12 +1189,21 @@ impl eframe::App for GrassApp {
         }
     }
 
+    /// A picture for the documentation shows the window in use, whatever has the keyboard.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.screenshot.is_some() {
+            raw.focused = true;
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.frame_no += 1;
         self.lib.refresh_index();
         crate::i18n::set(self.lib.settings.language.unwrap_or_else(crate::i18n::system));
         self.apply_theme(&ctx);
+        chrome::resize_edges(&ctx);
+        self.menu_commands(&ctx);
         self.shortcuts(&ctx);
         self.import_dropped(&ctx);
         self.apply_icon(&ctx);

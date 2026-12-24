@@ -17,6 +17,8 @@ struct Flags {
     tag: bool,
     marker: bool,
     accent_marker: bool,
+    /// "- [ ]" or "- [x]", which the check box covers
+    task: bool,
     heading: u8,
     quote: bool,
     done: bool,
@@ -57,8 +59,15 @@ impl MdStyle {
     fn format(&self, f: Flags) -> TextFormat {
         let t = &self.theme;
         let scale = if f.heading > 0 { heading_scale(f.heading) } else { 1.0 };
-        let size = if f.code || f.fence { self.size * 0.92 * scale } else { self.size * scale };
-        let family = if f.code || f.fence {
+        let size = if f.task {
+            self.size * 0.64
+        } else if f.code || f.fence {
+            self.size * 0.92 * scale
+        } else {
+            self.size * scale
+        };
+        // (one width for "[ ]" and "[x]": ticking a task never moves its text)
+        let family = if f.code || f.fence || f.task {
             FontFamily::Monospace
         } else if f.bold || f.heading > 0 {
             FontFamily::Name("bold".into())
@@ -145,7 +154,7 @@ fn block_prefix(line: &str) -> (usize, Flags, Vec<(usize, usize, Flags)>) {
         if rest.starts_with(p) {
             f.done = done;
             // "- [ ]" is drawn over by a check box in the editor; keep it plain and same-coloured.
-            marks.push((indent, indent + 5, accent));
+            marks.push((indent, indent + 5, Flags { task: true, ..accent }));
             marks.push((indent + 5, indent + 6, Flags::default()));
             return (indent + 6, f, marks);
         }

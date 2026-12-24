@@ -1,16 +1,27 @@
-//! Fifteen original app icons: a meadow mark on different backgrounds and shapes.
+//! The app's icons: Grassfield's notebook (the default, `packaging/grassfield-notes.svg`), and
+//! fifteen original ones, a meadow mark on different backgrounds and shapes.
 
 pub struct IconStyle {
     pub name: &'static str,
     bg: [u8; 3],
     bg2: [u8; 3],
     mark: [u8; 3],
-    /// 0 = circle, 1 = rounded square, 2 = soft square
+    /// 0 = circle, 1 = rounded square, 2 = soft square, `NOTEBOOK` = the picture below
     shape: u8,
 }
 
-pub const ICONS: [IconStyle; 15] = [
-    IconStyle { name: "Prairie", bg: [0x5C, 0xAE, 0x62], bg2: [0x3B, 0x85, 0x41], mark: [255, 255, 255], shape: 1 },
+const NOTEBOOK: u8 = 9;
+/// `packaging/grassfield-notes.svg` at 1024 x 1024.
+const NOTEBOOK_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
+pub const ICONS: [IconStyle; 16] = [
+    IconStyle {
+        name: "Carnet",
+        bg: [0xBE, 0x6A, 0x50],
+        bg2: [0x83, 0x3A, 0x28],
+        mark: [255, 255, 255],
+        shape: NOTEBOOK,
+    },
     IconStyle { name: "Mousse", bg: [0x2F, 0x45, 0x34], bg2: [0x1D, 0x2C, 0x21], mark: [0x9F, 0xE0, 0xA0], shape: 1 },
     IconStyle { name: "Menthe", bg: [0x7D, 0xD8, 0xB4], bg2: [0x3F, 0xB0, 0x88], mark: [255, 255, 255], shape: 0 },
     IconStyle {
@@ -31,6 +42,8 @@ pub const ICONS: [IconStyle; 15] = [
     IconStyle { name: "Nuit", bg: [0x20, 0x26, 0x3A], bg2: [0x0E, 0x12, 0x1E], mark: [0x82, 0xD0, 0x9E], shape: 2 },
     IconStyle { name: "Sarcelle", bg: [0x2F, 0xA8, 0xA0], bg2: [0x17, 0x6E, 0x69], mark: [255, 255, 255], shape: 0 },
     IconStyle { name: "Automne", bg: [0xE0, 0x7B, 0x39], bg2: [0x9E, 0x3F, 0x14], mark: [0xFF, 0xE9, 0xB0], shape: 1 },
+    // (the first one until Grassfield's notebook took its place: last, so the others keep their number)
+    IconStyle { name: "Prairie", bg: [0x5C, 0xAE, 0x62], bg2: [0x3B, 0x85, 0x41], mark: [255, 255, 255], shape: 1 },
 ];
 
 fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
@@ -43,6 +56,12 @@ fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
 /// RGBA pixels of icon `i` at `size`×`size`.
 pub fn rgba(i: usize, size: u32) -> Vec<u8> {
     let st = &ICONS[i % ICONS.len()];
+    if st.shape == NOTEBOOK {
+        if let Ok(img) = image::load_from_memory_with_format(NOTEBOOK_PNG, image::ImageFormat::Png) {
+            return image::imageops::resize(&img.to_rgba8(), size, size, image::imageops::FilterType::Triangle)
+                .into_raw();
+        }
+    }
     let s = size as f32;
     let mut out = vec![0u8; (size * size * 4) as usize];
     let half = s / 2.0;

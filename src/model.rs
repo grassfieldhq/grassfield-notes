@@ -278,6 +278,11 @@ pub enum EditorFont {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Settings {
     pub theme: usize,
+    /// Follow the desktop: Grassfield's light or dark theme, with its accent. Libraries
+    /// saved before this existed hold none: one still on the first theme, which was the
+    /// default, follows; one whose theme was chosen keeps it.
+    #[serde(default)]
+    pub follow_system: Option<bool>,
     pub font_size: f32,
     pub line_width: f32,
     pub line_spacing: f32,
@@ -323,10 +328,22 @@ fn legacy_language() -> Option<crate::i18n::Lang> {
     Some(crate::i18n::Lang::Fr)
 }
 
+impl Settings {
+    pub fn follows_system(&self) -> bool {
+        self.follow_system.unwrap_or(self.theme == 0)
+    }
+
+    pub fn choose_theme(&mut self, theme: usize) {
+        self.theme = theme;
+        self.follow_system = Some(false);
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: 0,
+            follow_system: Some(true),
             font_size: 16.0,
             line_width: 720.0,
             line_spacing: 1.0,

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::i18n::{tr, trf};
+use crate::symbols::Symbol;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -20,7 +21,7 @@ pub(super) struct OpenFile {
     /// the file used Windows line endings (kept when saving)
     crlf: bool,
     error: Option<String>,
-    cache: Option<(u64, egui::text::LayoutJob)>,
+    pub cache: Option<(u64, egui::text::LayoutJob)>,
     /// styling of each line, so a keystroke only restyles its line
     lines: markdown::LineCache,
     uid: u64,
@@ -671,70 +672,62 @@ impl GrassApp {
         let mut export_fmt: Option<Format> = None;
         let mut toggle_reading = false;
         egui::Panel::top("file-top")
-            .frame(egui::Frame::new().fill(t.list_bg).inner_margin(Margin::symmetric(12, 8)))
+            .frame(egui::Frame::new().fill(t.list_bg).inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 8 }))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(tr("‹  Mes notes"))
-                        .on_hover_text(tr("Revenir à la bibliothèque (les fichiers restent ouverts)"))
-                        .clicked()
-                    {
+                let room = chrome::bar(ui, &t, chrome::Column { first: true, last: true, margin: 0.0 });
+                let mut bar = ui.new_child(
+                    egui::UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center)).id_salt("tabs"),
+                );
+                {
+                    let ui = &mut bar;
+                    let back = tr("Revenir à la bibliothèque (les fichiers restent ouverts)");
+                    let ways = [
+                        chrome::Tool::new(Symbol::ChevronLeft, back),
+                        chrome::Tool::new(Symbol::Plus, tr("Ouvrir un fichier Markdown (Ctrl+O)")),
+                    ];
+                    let answers = chrome::group(ui, &t, &ways);
+                    if answers[0].clicked() {
                         self.active_file = None;
                     }
-                    ui.add_space(8.0);
-                    // tabs
-                    for (k, f) in self.files.iter().enumerate() {
-                        let mut label = f.name();
-                        if f.dirty() {
-                            label.push_str(" •");
-                        }
-                        let sel = k == i;
-                        egui::Frame::new()
-                            .fill(if sel { t.editor_bg } else { Color32::TRANSPARENT })
-                            .stroke(Stroke::new(1.0, if sel { t.border } else { Color32::TRANSPARENT }))
-                            .corner_radius(6.0)
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    let r = ui.add(
-                                        egui::Label::new(egui::RichText::new(label).color(if sel {
-                                            t.text
-                                        } else {
-                                            t.muted
-                                        }))
-                                        .sense(Sense::click()),
-                                    );
-                                    if r.on_hover_text(f.path.display().to_string()).clicked() {
-                                        self.active_file = Some(k);
-                                    }
-                                    if ui
-                                        .add(
-                                            egui::Button::new(egui::RichText::new("✖").size(10.0).color(t.muted))
-                                                .frame(false),
-                                        )
-                                        .on_hover_text(tr("Fermer (Ctrl+W)"))
-                                        .clicked()
-                                    {
-                                        close_tab = Some(k);
-                                    }
-                                });
-                            });
-                    }
-                    if ui
-                        .add(egui::Button::new(egui::RichText::new("+").size(16.0).color(t.accent_text)).frame(false))
-                        .on_hover_text(tr("Ouvrir un fichier Markdown (Ctrl+O)"))
-                        .clicked()
-                    {
+                    if answers[1].clicked() {
                         self.actions.push(Action::PickFiles(Purpose::OpenFile));
                     }
-                });
-                ui.add_space(4.0);
+                    // the open files: many of them scroll sideways, the bar keeps its height
+                    egui::ScrollArea::horizontal()
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .show(ui, |ui| {
+                            for (k, f) in self.files.iter().enumerate() {
+                                let mut label = f.name();
+                                if f.dirty() {
+                                    label.push_str(" •");
+                                }
+                                let sel = k == i;
+                                egui::Frame::new()
+                                    .fill(if sel { t.text.gamma_multiply(0.08) } else { Color32::TRANSPARENT })
+                                    .corner_radius(13.0)
+                                    .inner_margin(Margin { left: 12, right: 2, top: 1, bottom: 1 })
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.set_max_height(24.0);
+                                        let ink = if sel { t.text } else { t.muted };
+                                        let name = egui::Label::new(egui::RichText::new(label).color(ink));
+                                        let r = ui.add(name.selectable(false).sense(Sense::click()));
+                                        if r.on_hover_text(f.path.display().to_string()).clicked() {
+                                            self.active_file = Some(k);
+                                        }
+                                        if chrome::small(ui, &t, Symbol::CloseGlyph, tr("Fermer (Ctrl+W)")).clicked() {
+                                            close_tab = Some(k);
+                                        }
+                                    });
+                            }
+                        });
+                }
                 let (path_s, dir, ro, dirty) = {
                     let f = &self.files[i];
                     (f.path.display().to_string(), f.dir(), f.read_only, f.dirty())
                 };
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(path_s).size(12.0).color(t.muted));
+                    ui.add_space(16.0);
                     let status = if ro {
                         tr("Lecture seule")
                     } else if dirty {
@@ -742,9 +735,29 @@ impl GrassApp {
                     } else {
                         tr("Enregistré")
                     };
-                    ui.label(egui::RichText::new(format!("· {status}")).size(12.0).color(t.muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.menu_button(tr("📤  Exporter"), |ui| {
+                        ui.add_space(16.0);
+                        let (symbol, label, tip) = if self.file_reading {
+                            (Symbol::Pencil, tr("Modifier"), tr("Passer en mode édition"))
+                        } else {
+                            (Symbol::Book, tr("Lecture"), tr("Masquer les symboles Markdown et lire tranquillement"))
+                        };
+                        ui.add_enabled_ui(!ro || !self.file_reading, |ui| {
+                            if chrome::button(ui, &t, Some(symbol), label, true).on_hover_text(tip).clicked() {
+                                toggle_reading = true;
+                            }
+                        });
+                        ui.add_enabled_ui(self.persist || self.other_instance, |ui| {
+                            let tip = tr("Copier ce fichier dans Grassfield Notes, avec ses images");
+                            let add = chrome::button(ui, &t, Some(Symbol::Download), tr("Ajouter à mes notes"), false);
+                            action_add = add.on_hover_text(tip).clicked();
+                        });
+                        let folder = chrome::button(ui, &t, Some(Symbol::Folder), tr("Dossier"), false);
+                        if folder.on_hover_text(tr("Ouvrir le dossier du fichier")).clicked() {
+                            let _ = crate::platform::open_path(&dir);
+                        }
+                        let out = chrome::button(ui, &t, Some(Symbol::Export), tr("Exporter"), false);
+                        egui::Popup::menu(&out).show(|ui| {
                             for fmt in export::ALL {
                                 if ui.button(fmt.label()).clicked() {
                                     export_fmt = Some(fmt);
@@ -752,28 +765,11 @@ impl GrassApp {
                                 }
                             }
                         });
-                        if ui.button(tr("📂  Dossier")).on_hover_text(tr("Ouvrir le dossier du fichier")).clicked() {
-                            let _ = crate::platform::open_path(&dir);
-                        }
-                        let can_add = self.persist || self.other_instance;
-                        if ui
-                            .add_enabled(can_add, egui::Button::new(tr("📥  Ajouter à mes notes")))
-                            .on_hover_text(tr("Copier ce fichier dans Grassfield Notes, avec ses images"))
-                            .clicked()
-                        {
-                            action_add = true;
-                        }
-                        let (label, tip) = if self.file_reading {
-                            (tr("✏  Modifier"), tr("Passer en mode édition"))
-                        } else {
-                            (tr("📖  Lecture"), tr("Masquer les symboles Markdown et lire tranquillement"))
-                        };
-                        let b = egui::Button::new(egui::RichText::new(label).color(Color32::WHITE))
-                            .fill(t.accent)
-                            .stroke(Stroke::NONE);
-                        if ui.add_enabled(!ro || !self.file_reading, b).on_hover_text(tip).clicked() {
-                            toggle_reading = true;
-                        }
+                        // the path takes what is left, its end shortened
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let line = egui::RichText::new(format!("{path_s} · {status}")).size(12.0).color(t.muted);
+                            ui.add(egui::Label::new(line).truncate());
+                        });
                     });
                 });
             });
@@ -883,7 +879,8 @@ impl GrassApp {
                 img_key = img_key.wrapping_mul(31).wrapping_add(h.to_bits() as u64 ^ name.len() as u64);
             }
             let style_key = (
-                settings.theme,
+                t.editor_bg,
+                t.accent,
                 settings.font_size.to_bits(),
                 settings.editor_font as u8,
                 settings.dim_markup,

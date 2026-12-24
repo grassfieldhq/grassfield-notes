@@ -1342,6 +1342,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-native-keyring-store",
+ "zbus",
  "zbus-secret-service-keyring-store",
 ]
 

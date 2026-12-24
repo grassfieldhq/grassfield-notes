@@ -1,6 +1,8 @@
 //! Right side: formatting toolbar and the live-styled Markdown editor.
 
 use super::*;
+use crate::symbols::{self, Symbol};
+use chrome::Tool;
 
 impl GrassApp {
     fn char_to_byte(s: &str, ci: usize) -> usize {
@@ -140,85 +142,35 @@ impl GrassApp {
         }
     }
 
-    fn toolbar_button(ui: &mut egui::Ui, t: &Theme, label: egui::RichText, tip: &str) -> bool {
-        // frame only on hover, so the toolbar stays calm but buttons still react
-        ui.add(
-            egui::Button::new(label.color(t.muted))
-                .frame(true)
-                .frame_when_inactive(false)
-                .min_size(Vec2::new(26.0, 26.0)),
-        )
-        .on_hover_text(tip)
-        .clicked()
-    }
-
-    fn toolbar_sep(ui: &mut egui::Ui, t: &Theme) {
-        let (r, _) = ui.allocate_exact_size(Vec2::new(13.0, 26.0), Sense::hover());
-        ui.painter().vline(r.center().x, (r.top() + 6.0)..=(r.bottom() - 6.0), Stroke::new(1.0, t.border));
-    }
-
-    /// Formatting buttons: (icon, tooltip, menu name, ends a group).
-    fn format_items(t: &Theme) -> Vec<(egui::RichText, &'static str, &'static str, bool)> {
-        let bold = |s: &str| egui::RichText::new(s).font(FontId::new(14.0, FontFamily::Name("bold".into())));
-        vec![
-            (bold("H1"), crate::i18n::tr("Titre 1"), crate::i18n::tr("Titre 1"), false),
-            (bold("H2"), crate::i18n::tr("Titre 2"), crate::i18n::tr("Titre 2"), false),
-            (bold("H3"), crate::i18n::tr("Titre 3"), crate::i18n::tr("Titre 3"), true),
-            (bold("B"), crate::i18n::tr("Gras (Ctrl+B)"), crate::i18n::tr("Gras"), false),
-            (
-                egui::RichText::new("I").font(FontId::new(14.0, FontFamily::Name("italic".into()))),
-                crate::i18n::tr("Italique (Ctrl+I)"),
-                crate::i18n::tr("Italique"),
-                false,
-            ),
-            (
-                egui::RichText::new("S").strikethrough().size(14.0),
-                crate::i18n::tr("Barré (Ctrl+Maj+X)"),
-                crate::i18n::tr("Barré"),
-                false,
-            ),
-            (
-                egui::RichText::new("ab").size(13.0).background_color(t.highlight_bg),
-                crate::i18n::tr("Surligner (Ctrl+Maj+H)"),
-                crate::i18n::tr("Surligner"),
-                false,
-            ),
-            (
-                egui::RichText::new("</>").monospace().size(12.0),
-                crate::i18n::tr("Code en ligne"),
-                crate::i18n::tr("Code en ligne"),
-                true,
-            ),
-            (
-                egui::RichText::new("☰").size(14.0),
-                crate::i18n::tr("Liste à puces"),
-                crate::i18n::tr("Liste à puces"),
-                false,
-            ),
-            (
-                egui::RichText::new("☑").size(14.0),
-                crate::i18n::tr("Liste de tâches (Ctrl+Entrée pour cocher)"),
-                crate::i18n::tr("Liste de tâches"),
-                false,
-            ),
-            (egui::RichText::new("“").size(18.0), crate::i18n::tr("Citation"), crate::i18n::tr("Citation"), false),
-            (
-                egui::RichText::new("🔗").size(13.0),
-                crate::i18n::tr("Lien vers une note [[…]] (Ctrl+K)"),
-                crate::i18n::tr("Lien vers une note"),
-                false,
-            ),
-            (egui::RichText::new("—").size(14.0), crate::i18n::tr("Séparateur"), crate::i18n::tr("Séparateur"), false),
-            (
-                egui::RichText::new("#").size(14.0),
-                crate::i18n::tr("Ajouter un tag"),
-                crate::i18n::tr("Ajouter un tag"),
-                false,
-            ),
+    /// Formatting buttons, group by group: (face, tooltip, menu name).
+    fn format_items() -> [Vec<(chrome::Face<'static>, &'static str, &'static str)>; 3] {
+        use crate::i18n::tr;
+        use chrome::Face::{Symbol as Icon, Text};
+        [
+            vec![
+                (Text("H1"), tr("Titre 1"), tr("Titre 1")),
+                (Text("H2"), tr("Titre 2"), tr("Titre 2")),
+                (Text("H3"), tr("Titre 3"), tr("Titre 3")),
+            ],
+            vec![
+                (Icon(Symbol::Bold), tr("Gras (Ctrl+B)"), tr("Gras")),
+                (Icon(Symbol::Italic), tr("Italique (Ctrl+I)"), tr("Italique")),
+                (Icon(Symbol::Strikethrough), tr("Barré (Ctrl+Maj+X)"), tr("Barré")),
+                (Icon(Symbol::Highlight), tr("Surligner (Ctrl+Maj+H)"), tr("Surligner")),
+                (Icon(Symbol::Code), tr("Code en ligne"), tr("Code en ligne")),
+            ],
+            vec![
+                (Icon(Symbol::List), tr("Liste à puces"), tr("Liste à puces")),
+                (Icon(Symbol::Checklist), tr("Liste de tâches (Ctrl+Entrée pour cocher)"), tr("Liste de tâches")),
+                (Icon(Symbol::Quote), tr("Citation"), tr("Citation")),
+                (Icon(Symbol::Link), tr("Lien vers une note [[…]] (Ctrl+K)"), tr("Lien vers une note")),
+                (Icon(Symbol::Divider), tr("Séparateur"), tr("Séparateur")),
+                (Icon(Symbol::NumberSign), tr("Ajouter un tag"), tr("Ajouter un tag")),
+            ],
         ]
     }
 
-    fn apply_format(&mut self, i: usize) {
+    pub(super) fn apply_format(&mut self, i: usize) {
         match i {
             0 => self.line_prefix("# "),
             1 => self.line_prefix("## "),
@@ -239,159 +191,120 @@ impl GrassApp {
 
     fn editor_toolbar(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.add_space(8.0);
-            // "show / hide columns" icon: a window outline with a filled left column when columns are shown
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(30.0, 26.0), Sense::click());
-            if resp.hovered() {
-                ui.painter().rect_filled(r, 6.0, t.list_selected);
+        let room = chrome::bar(ui, &t, chrome::Column { first: self.focus_mode, last: !self.show_info, margin: 0.0 });
+        let mut bar = ui.new_child(
+            egui::UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center)).id_salt("bar"),
+        );
+        let ui = &mut bar;
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let columns = if self.focus_mode {
+            crate::i18n::tr("Afficher les colonnes (Ctrl+Maj+F)")
+        } else {
+            crate::i18n::tr("Mode concentration (Ctrl+Maj+F)")
+        };
+        if chrome::tool(ui, &t, Tool::new(Symbol::Sidebar, columns).on(self.focus_mode)).clicked() {
+            self.focus_mode = !self.focus_mode;
+        }
+        let note = self.selected.and_then(|id| self.lib.get(id)).map(|n| (n.id, n.trashed, n.pinned, n.archived));
+        let open = note.is_some_and(|n| !n.1);
+        // the note's own buttons, on the right, take their place first
+        // (all of them are in the "more" menu too, which is what stays on the narrowest editor)
+        let wide = ui.available_width() >= chrome::group_width(6) + 8.0;
+        let right = chrome::group_width(if open && wide { 5 } else { 1 + usize::from(note.is_some()) });
+        // On narrow editors only the most used buttons stay visible; the rest go in a menu
+        // so the toolbar never pushes the note's buttons out of view.
+        let groups = Self::format_items();
+        let all: f32 = groups.iter().map(|g| chrome::group_width(g.len()) + 8.0).sum();
+        let left = ui.available_width() - right - 8.0;
+        let mut picked: Option<usize> = None;
+        const KEPT: [usize; 4] = [0, 3, 4, 9];
+        if left >= all {
+            let mut first = 0;
+            for g in &groups {
+                let tools: Vec<Tool> =
+                    g.iter().map(|(face, tip, _)| Tool { face: *face, tip, on: false, enabled: open }).collect();
+                let clicked = chrome::group(ui, &t, &tools).iter().position(|r| r.clicked());
+                picked = picked.or(clicked.map(|k| first + k));
+                first += g.len();
             }
-            let ib = Rect::from_center_size(r.center(), Vec2::new(17.0, 13.0));
-            let col = if resp.hovered() { t.text } else { t.muted };
-            if !self.focus_mode {
-                ui.painter().rect_filled(
-                    Rect::from_min_max(ib.min, Pos2::new(ib.left() + 6.0, ib.bottom())),
-                    CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 },
-                    col.gamma_multiply(0.5),
-                );
-            }
-            ui.painter().rect_stroke(ib, 3.0, Stroke::new(1.3, col), egui::StrokeKind::Inside);
-            ui.painter().vline(ib.left() + 6.0, ib.y_range(), Stroke::new(1.3, col));
-            let tip = if self.focus_mode {
-                crate::i18n::tr("Afficher les colonnes (Ctrl+Maj+F)")
-            } else {
-                crate::i18n::tr("Mode concentration (Ctrl+Maj+F)")
-            };
-            if resp.on_hover_text(tip).clicked() {
-                self.focus_mode = !self.focus_mode;
-            }
-            Self::toolbar_sep(ui, &t);
-            let has_note = self.selected.and_then(|id| self.lib.get(id)).map(|n| !n.trashed).unwrap_or(false);
-            // On narrow editors only the most used buttons stay visible; the rest go in an "Aa" menu
-            // so the toolbar never pushes the note text out of view.
-            let compact = ui.available_width() < 665.0;
-            let mut picked: Option<usize> = None;
-            ui.add_enabled_ui(has_note, |ui| {
-                let items = Self::format_items(&t);
-                for (i, (label, tip, _name, group_end)) in items.iter().enumerate() {
-                    if compact && ![0, 3, 4, 9].contains(&i) {
-                        continue;
-                    }
-                    if Self::toolbar_button(ui, &t, label.clone(), tip) {
+        } else {
+            let flat: Vec<_> = groups.iter().flatten().collect();
+            let kept: &[usize] = if left >= chrome::group_width(5) { &KEPT } else { &[] };
+            let mut tools: Vec<Tool> =
+                kept.iter().map(|k| Tool { face: flat[*k].0, tip: flat[*k].1, on: false, enabled: open }).collect();
+            tools.push(Tool::text("Aa", crate::i18n::tr("Mise en forme")).enabled(open));
+            let answers = chrome::group(ui, &t, &tools);
+            picked = answers[..kept.len()].iter().position(|r| r.clicked()).map(|k| kept[k]);
+            egui::Popup::menu(&answers[kept.len()]).show(|ui| {
+                ui.set_min_width(220.0);
+                for (i, (_, tip, name)) in flat.iter().enumerate() {
+                    if !kept.contains(&i) && ui.button(*name).on_hover_text(*tip).clicked() {
                         picked = Some(i);
+                        ui.close();
                     }
-                    if *group_end && !compact {
-                        Self::toolbar_sep(ui, &t);
-                    }
-                }
-                if compact {
-                    ui.menu_button(egui::RichText::new("Aa…").size(13.0).color(t.muted), |ui| {
-                        ui.set_min_width(200.0);
-                        for (i, (_, tip, name, _)) in items.iter().enumerate() {
-                            if [0, 3, 4, 9].contains(&i) {
-                                continue;
-                            }
-                            if ui.button(*name).on_hover_text(*tip).clicked() {
-                                picked = Some(i);
-                                ui.close();
-                            }
-                        }
-                    });
                 }
             });
-            if let Some(i) = picked {
-                self.apply_format(i);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(10.0);
-                let info_col = if self.show_info { t.accent_text } else { t.muted };
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("ℹ").size(16.0).color(info_col))
-                            .frame(true)
-                            .frame_when_inactive(false)
-                            .min_size(Vec2::new(26.0, 26.0)),
-                    )
-                    .on_hover_text(crate::i18n::tr("Infos sur la note (Ctrl+Maj+I)"))
-                    .clicked()
-                {
+        }
+        if let Some(i) = picked {
+            self.apply_format(i);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let info = Tool::new(Symbol::Info, crate::i18n::tr("Infos sur la note (Ctrl+Maj+I)")).on(self.show_info);
+            let more = Tool::new(Symbol::MoreCircle, crate::i18n::tr("Autres actions"));
+            let Some((id, trashed, pinned, archived)) = note else {
+                if chrome::tool(ui, &t, info).clicked() {
                     self.show_info = !self.show_info;
                 }
-                if let Some(id) = self.selected {
-                    if let Some(n) = self.lib.get(id) {
-                        let (trashed, pinned, archived) = (n.trashed, n.pinned, n.archived);
-                        ui.menu_button(egui::RichText::new("•••").size(10.0).color(t.muted), |ui| {
-                            Self::note_menu(ui, &mut self.actions, id, trashed, pinned, archived);
-                        });
-                        if !trashed {
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("📎").size(14.0).color(t.muted))
-                                        .frame(true)
-                                        .frame_when_inactive(false)
-                                        .min_size(Vec2::new(26.0, 26.0)),
-                                )
-                                .on_hover_text(crate::i18n::tr("Joindre un document, une image ou un PDF"))
-                                .clicked()
-                            {
-                                self.actions.push(Action::PickFiles(Purpose::Attach));
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("🎨").size(14.0).color(t.muted))
-                                        .frame(true)
-                                        .frame_when_inactive(false)
-                                        .min_size(Vec2::new(26.0, 26.0)),
-                                )
-                                .on_hover_text(crate::i18n::tr("Nouveau croquis dans la note"))
-                                .clicked()
-                            {
-                                self.actions.push(Action::NewSketch(id));
-                            }
-                            let pin_col = if pinned { t.accent } else { t.muted };
-                            if ui
-                                .add(
-                                    egui::Button::new(egui::RichText::new("📌").size(14.0).color(pin_col))
-                                        .frame(true)
-                                        .frame_when_inactive(false)
-                                        .min_size(Vec2::new(26.0, 26.0)),
-                                )
-                                .on_hover_text(if pinned {
-                                    crate::i18n::tr("Désépingler")
-                                } else {
-                                    crate::i18n::tr("Épingler en haut de la liste")
-                                })
-                                .clicked()
-                            {
-                                self.actions.push(Action::TogglePin(id));
-                            }
-                        }
-                    }
+                return;
+            };
+            let mut tools = Vec::with_capacity(5);
+            if !trashed && wide {
+                let pin = if pinned {
+                    crate::i18n::tr("Désépingler")
+                } else {
+                    crate::i18n::tr("Épingler en haut de la liste")
+                };
+                tools.push(Tool::new(if pinned { Symbol::PinFill } else { Symbol::Pin }, pin).on(pinned));
+                tools.push(Tool::new(Symbol::Paintbrush, crate::i18n::tr("Nouveau croquis dans la note")));
+                tools.push(Tool::new(Symbol::Paperclip, crate::i18n::tr("Joindre un document, une image ou un PDF")));
+            }
+            tools.push(more);
+            tools.push(info);
+            let n = tools.len();
+            let answers = chrome::group(ui, &t, &tools);
+            if answers[n - 1].clicked() {
+                self.show_info = !self.show_info;
+            }
+            egui::Popup::menu(&answers[n - 2])
+                .show(|ui| Self::note_menu(ui, &t, &mut self.actions, id, trashed, pinned, archived));
+            if !trashed && wide {
+                if answers[0].clicked() {
+                    self.actions.push(Action::TogglePin(id));
                 }
-            });
+                if answers[1].clicked() {
+                    self.actions.push(Action::NewSketch(id));
+                }
+                if answers[2].clicked() {
+                    self.actions.push(Action::PickFiles(Purpose::Attach));
+                }
+            }
         });
     }
 
     pub(super) fn editor(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
         let ctx = ui.ctx().clone();
-        ui.add_space(8.0);
         self.editor_toolbar(ui);
-        ui.add_space(4.0);
-        let r = ui.available_rect_before_wrap();
-        ui.painter().hline(r.x_range(), r.top(), Stroke::new(1.0, t.border));
 
         let Some(id) = self.selected.filter(|id| self.lib.get(*id).is_some()) else {
             ui.add_space(ui.available_height() * 0.35);
             ui.vertical_centered(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(60.0, 60.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 28.0, t.tag_bg);
-                Self::draw_logo(ui.painter(), r.center(), &t);
+                symbols::paint(ui.painter(), r.shrink(8.0), Symbol::Document, t.faint);
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new(crate::i18n::tr("Aucune note sélectionnée")).size(17.0).color(t.muted));
                 ui.add_space(6.0);
-                if ui.button(crate::i18n::tr("✏  Nouvelle note")).clicked() {
+                if chrome::button(ui, &t, Some(Symbol::Compose), crate::i18n::tr("Nouvelle note"), true).clicked() {
                     self.actions.push(Action::NewNote);
                 }
             });
@@ -445,6 +358,9 @@ impl GrassApp {
                         .size(11.5)
                         .color(t.muted),
                     );
+                    if ui.available_width() < 190.0 {
+                        return;
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(crate::i18n::trf(
@@ -544,7 +460,8 @@ impl GrassApp {
         let focus_editor = std::mem::take(&mut self.focus_editor);
         let mut new_cursor = None;
         let style_key = (
-            settings.theme,
+            t.editor_bg,
+            t.accent,
             settings.font_size.to_bits(),
             settings.editor_font as u8,
             settings.dim_markup,

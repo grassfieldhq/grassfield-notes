@@ -10,13 +10,16 @@ mod fonts;
 mod i18n;
 mod icons;
 mod markdown;
+mod menubar;
 mod model;
 mod platform;
 mod portal;
 mod safefs;
 mod secrets;
 mod sketch;
+mod symbols;
 mod sync;
+mod system;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -32,19 +35,27 @@ fn setup_fonts(ctx: &egui::Context) {
     let defaults = defs.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
     let mono_defaults = defs.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
 
-    let mut add = |key: &str, names: &[&str]| -> bool {
-        if let Some(bytes) = find_font(names) {
-            defs.font_data.insert(key.to_string(), Arc::new(egui::FontData::from_owned(bytes)));
-            true
-        } else {
-            false
+    let mut put = |key: &str, data: Option<egui::FontData>| -> bool {
+        let found = data.is_some();
+        if let Some(d) = data {
+            defs.font_data.insert(key.to_string(), Arc::new(d));
         }
+        found
     };
-    let regular = add("gf-regular", fonts::REGULAR);
-    let bold = add("gf-bold", fonts::BOLD);
-    let italic = add("gf-italic", fonts::ITALIC);
-    let serif = add("gf-serif", fonts::SERIF);
-    let mono = add("gf-mono", fonts::MONO);
+    // Inter in Grassfield's weights, the headings' Fraunces: the system's own files (none
+    // ships with the app); any other system font without them.
+    let inter = |weight: f32| variable_font(fonts::INTER, &[(b"wght", weight), (b"opsz", 14.0)]);
+    let plain = |names: &[&str]| find_font(names).map(egui::FontData::from_owned);
+    let regular = put("gf-regular", inter(400.0).or_else(|| plain(fonts::REGULAR)));
+    let bold = put("gf-bold", inter(600.0).or_else(|| plain(fonts::BOLD)));
+    let slanted = variable_font(fonts::INTER_ITALIC, &[(b"wght", 400.0), (b"opsz", 14.0)]);
+    let italic = put("gf-italic", slanted.or_else(|| plain(fonts::ITALIC)));
+    let serif = put("gf-serif", plain(fonts::SERIF));
+    let mono = put("gf-mono", plain(fonts::MONO));
+    // typography.headingWeight, headingSoft, headingWonk; the optical size of a 26-point heading
+    let fraunces =
+        variable_font(fonts::FRAUNCES, &[(b"wght", 500.0), (b"SOFT", 50.0), (b"WONK", 0.0), (b"opsz", 26.0)]);
+    let title = put("gf-title", fraunces);
 
     let with = |first: Option<&str>, rest: &Vec<String>| -> Vec<String> {
         let mut v: Vec<String> = first.map(|s| vec![s.to_string()]).unwrap_or_default();
@@ -63,10 +74,22 @@ fn setup_fonts(ctx: &egui::Context) {
         egui::FontFamily::Name("serif".into()),
         with(if serif { Some("gf-serif") } else { reg_key }, &defaults),
     );
+    let bold_key = if bold { Some("gf-bold") } else { reg_key };
+    defs.families.insert(
+        egui::FontFamily::Name("title".into()),
+        with(if title { Some("gf-title") } else { bold_key }, &defaults),
+    );
     let mut mono_list = with(mono.then_some("gf-mono"), &mono_defaults);
     mono_list.extend(defaults.iter().cloned());
     defs.families.insert(egui::FontFamily::Monospace, mono_list);
     ctx.set_fonts(defs);
+}
+
+/// A variable font of the system, set to these axes.
+fn variable_font(names: &[&str], axes: &[(&[u8; 4], f32)]) -> Option<egui::FontData> {
+    let mut data = egui::FontData::from_owned(find_font(names)?);
+    data.tweak.coords = egui::epaint::text::VariationCoords::new(axes.iter().copied());
+    Some(data)
 }
 
 fn main() -> eframe::Result<()> {
@@ -115,7 +138,9 @@ fn main() -> eframe::Result<()> {
             .with_title("Grassfield Notes")
             .with_app_id("grassfield-notes")
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_min_inner_size([720.0, 480.0])
+            // (Grassfield's apps draw their own bar and window buttons: app/chrome.rs)
+            .with_decorations(!system::grassfield()),
         ..Default::default()
     };
 

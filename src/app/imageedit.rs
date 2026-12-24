@@ -118,13 +118,13 @@ impl GrassApp {
                         }
                     }
                     ui.add_space(12.0);
-                    if ui.button(tr("↺ Pivoter à gauche")).clicked() {
+                    if ui.button(tr("Pivoter à gauche")).clicked() {
                         ed.img = image::imageops::rotate270(&ed.img);
                         ed.crop = [0.0, 0.0, 1.0, 1.0];
                         ed.apply_aspect();
                         ed.refresh_texture(ui.ctx());
                     }
-                    if ui.button(tr("↻ Pivoter à droite")).clicked() {
+                    if ui.button(tr("Pivoter à droite")).clicked() {
                         ed.img = image::imageops::rotate90(&ed.img);
                         ed.crop = [0.0, 0.0, 1.0, 1.0];
                         ed.apply_aspect();
