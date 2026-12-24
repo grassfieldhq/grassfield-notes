@@ -38,7 +38,7 @@ GRASSFIELD_DATA=/tmp/gf-dev/library.json cargo run
 | Value | Shows |
 |---|---|
 | `en`, `fr`, `es`, `de`, `it`, `pt` | interface language |
-| `dark`, `night` | a dark theme |
+| `dark`, `night` | a dark theme (Grassfield's, an original one) |
 | `info`, `focus`, `trash`, `tag` | info panel, focus mode, trash, a tag filter |
 | `settings`, `lang`, `sync`, `icons`, `export` | settings pages |
 | `picker`, `attach`, `crop`, `sketch` | file chooser, inline picture, crop window, sketch window |
@@ -56,14 +56,17 @@ src/
   main.rs          start-up, fonts, command line (--screenshot, files to open)
   model.rs         notes, tags, filters, settings, saving library.json
   markdown.rs      live Markdown styling for the editor, HTML export
-  theme.rs         the 28 themes
+  theme.rs         the 30 themes (Grassfield's two follow the desktop)
+  system.rs        the desktop's appearance (Settings portal)
+  menubar.rs       the menus in the desktop's menu bar
+  symbols/         the icons, made from assets/symbols by tools/symbols.py
   i18n.rs          languages; i18n_a/b/c/d.rs hold the translation tables
   attach.rs        attachments, text reading (tesseract / pdftotext), thumbnails
   sketch.rs        sketch data, drawing into PNG
   export.rs        TXT, Markdown, TextBundle, RTF, DOCX, ePub (+ a small ZIP writer)
   export/render.rs PDF (embedded fonts) and JPG rendering
   sync.rs          GitHub sync through the git program
-  icons.rs         the 15 app icons, drawn in code
+  icons.rs         the 16 app icons (Grassfield's notebook, and 15 drawn in code)
   fonts.rs         finds system fonts for the window and for exports
   filepicker.rs    built-in file chooser
   app.rs           application state, actions, shortcuts, main frame
@@ -89,7 +92,8 @@ All interface text is written in French in the code and wrapped in `crate::i18n:
 - **To add a language**: add a variant to `Lang` in `i18n.rs` (with `native_name`, `code` and `ocr_code`), add it to `ALL`, then add a column to every row. The test `translations_are_complete_and_fill_placeholders` fails if a cell is missing.
 
 ## Themes and icons
-- Themes are in `src/theme.rs`. Either hand-write a `Theme` in `BASE`, or add a line to the `extra` list (name, dark?, dark sidebar?, tint colour, accent colour) and let `derive` compute the rest.
+- Themes are in `src/theme.rs`. Grassfield's light and dark take their values from Grassfield's design tokens; change them only with the system's. A library saves a theme by its number: add a new one after the last in `all()` (hand-written, or made by `derive` from a tint and an accent), never in the middle.
+- The window's icons are drawings in `assets/symbols` (24 × 24, one stroke, no colour). After adding or changing one, run `python3 tools/symbols.py`.
 - App icons are drawn in `src/icons.rs`. Add an `IconStyle` to `ICONS`.
 
 ## Coding guidelines

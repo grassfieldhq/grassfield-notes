@@ -18,7 +18,16 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - Renaming tags with letters such as "İ" no longer crashes; note ids can no longer overflow.
 - Re-audit of 2026-11-09: the token is only used with `https://` repositories (plain `http://` and other schemes are refused) and reaches git's askpass helper through a private file, never git's environment; sketch data is bounded; a keystroke only restyles its own line (styling stops at 512 KiB); saves keep the owner, group, attributes and ACLs, or write in place after a backup; only a data folder the app created is made private; exports keep the name chosen in the Save panel; the portal has a timeout.
 
+### Changed
+- **The window takes Grassfield's form.** Two new themes, Grassfield light and Grassfield dark, are the default: they follow the desktop's appearance, and in a Grassfield session its accent colour and contrast (XDG Settings portal). A library still on the first theme, the former default, follows too; a theme you chose is kept. The 28 other themes stay in *Settings → Appearance*.
+- Inter for the interface and Fraunces for the titles, from the system's fonts (none ships with the app); the former fonts are the fallback.
+- One bar at the top of the window. In a Grassfield session the app draws it, with the window's buttons in Grassfield's capsule; elsewhere the desktop's title bar stays.
+- The toolbar's buttons are grouped in capsules, and every icon is drawn as lines (`assets/symbols`): no more emoji in buttons, lists and menus.
+- A new app icon, a notebook on red earth. The former one stays in *Settings → App icon* ("Prairie").
+
 ### Added
+- The app's menus in the desktop's menu bar (Grassfield, KDE): File, Edit, Format, Note and View, with their shortcuts and ticks.
+- Every row and button has a name for screen readers, and a ring shows what the keyboard is on.
 - The desktop's own Open and Save panels (XDG desktop portal), with the built-in chooser as a fallback.
 - In the Grassfield desktop, the "Open .md files with Grassfield Notes" button is hidden: the session sets the default itself.
 - Release builds for all three systems: a Linux archive with icon and desktop file, a Windows zip, and a universal macOS `Grassfield Notes.app` (Apple Silicon and Intel).

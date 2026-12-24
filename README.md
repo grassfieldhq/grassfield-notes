@@ -46,7 +46,7 @@ Export one note, a list or everything to **TXT, Markdown, TextBundle, RTF, PDF, 
 Keep your notes in **your own private GitHub repository** (or any git remote). Each note is a plain Markdown file, so your notebook stays readable and portable. When a note changes on two computers, the newest edit wins. Sync runs in the background, on demand or automatically every 10 minutes.
 
 ### Make it yours
-- **28 themes** (light and dark) and **15 app icons**.
+- **30 themes**: Grassfield light and dark, which follow your desktop's appearance (the default), and 28 others; **16 app icons**.
 - Editor font (sans, serif or mono), size, line spacing and line width.
 - **6 languages**: English, Français, Español, Deutsch, Italiano and Português. The app follows your computer's language, or you can choose one.
 
@@ -54,7 +54,7 @@ Keep your notes in **your own private GitHub repository** (or any git remote). E
 
 ## Screenshots
 
-| Dark theme with the info panel | 28 themes |
+| Dark theme with the info panel | 30 themes |
 |---|---|
 | ![Dark theme](docs/screenshots/dark.png) | ![Themes](docs/screenshots/themes.png) |
 | **Sketches** | **Crop and resize** |
