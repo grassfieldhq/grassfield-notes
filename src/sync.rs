@@ -361,23 +361,40 @@ fn repo_file(root: &Path, dir: &Path, parts: &[&str]) -> Option<PathBuf> {
     safefs::is_inside(root, &p).then_some(p)
 }
 
+#[cfg(test)]
 pub(crate) fn read_remote(dir: &Path) -> BTreeMap<u64, Note> {
+    read_repo(dir).0
+}
+
+/// The notes of the repository, and the names of the files of its `notes` folder that are
+/// not notes this version can read (damaged, or put there by hand). Those are not "absent":
+/// they are kept as they are, and the notes they may hold are deleted nowhere.
+fn read_repo(dir: &Path) -> (BTreeMap<u64, Note>, Vec<String>) {
     let mut out = BTreeMap::new();
-    let Ok(root) = dir.canonicalize() else { return out };
+    let mut unread = Vec::new();
+    let Ok(root) = dir.canonicalize() else { return (out, unread) };
     if !safefs::is_real_dir(&dir.join("notes")) {
-        return out;
+        return (out, unread);
     }
     if let Ok(rd) = std::fs::read_dir(dir.join("notes")) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let Some(p) = repo_file(&root, dir, &["notes", &name]) else { continue };
-            let Ok(bytes) = safefs::read_regular(&p, Links::Refuse, MAX_NOTE_BYTES) else { continue };
-            if let Some(n) = String::from_utf8(bytes).ok().as_deref().and_then(from_file) {
-                out.insert(n.id, n);
+            let bytes = safefs::read_regular(&p, Links::Refuse, MAX_NOTE_BYTES).unwrap_or_default();
+            match String::from_utf8(bytes).ok().as_deref().and_then(from_file) {
+                Some(n) => {
+                    out.insert(n.id, n);
+                }
+                None => unread.push(name),
             }
         }
     }
-    out
+    (out, unread)
+}
+
+/// The note a file of the repository is about, by its name ("17-title.md").
+fn id_in_name(name: &str) -> Option<u64> {
+    name.split_once('-')?.0.parse().ok()
 }
 
 /// Copy the attachments of notes that changed on the other side into the library.
@@ -401,10 +418,17 @@ pub(crate) fn bring_in_attachments(dir: &Path, upserts: &[Note]) {
 }
 
 /// Write the merged notes and their attachments into the repository folder.
-pub(crate) fn write_repo(dir: &Path, final_notes: &[Note]) -> std::io::Result<()> {
+/// `unread`: the files of the `notes` folder that could not be read; they stay in it.
+pub(crate) fn write_repo(dir: &Path, final_notes: &[Note], unread: &[String]) -> std::io::Result<()> {
     // the folders written into are real folders: a link committed as "notes" or
     // "attachments" (or left by an older checkout) is removed, never followed
     let notes = dir.join("notes");
+    let aside = dir.join(".unread");
+    safefs::remove_any(&aside)?;
+    safefs::ensure_real_dir(&aside)?;
+    for name in unread {
+        std::fs::rename(notes.join(name), aside.join(name))?;
+    }
     safefs::remove_any(&notes)?;
     safefs::ensure_real_dir(&notes)?;
     let atts = dir.join("attachments");
@@ -436,12 +460,28 @@ pub(crate) fn write_repo(dir: &Path, final_notes: &[Note]) -> std::io::Result<()
             }
         }
     }
+    for name in unread {
+        let mut to = notes.join(name);
+        if to.exists() {
+            // (this computer has the note itself: the unreadable file stays beside it)
+            to = notes.join(format!("{}.unreadable.md", name.strip_suffix(".md").unwrap_or(name)));
+        }
+        std::fs::rename(aside.join(name), to)?;
+    }
+    safefs::remove_any(&aside)?;
     // drop attachment folders of deleted notes (links are removed, never followed)
-    let keep: BTreeSet<String> = final_notes.iter().map(|n| n.id.to_string()).collect();
+    let ids = final_notes.iter().map(|n| n.id).chain(unread.iter().filter_map(|n| id_in_name(n)));
+    let keep: BTreeSet<String> = ids.map(|id| id.to_string()).collect();
     for e in std::fs::read_dir(&atts)?.flatten() {
-        if !keep.contains(&e.file_name().to_string_lossy().to_string()) {
+        let name = e.file_name().to_string_lossy().to_string();
+        let of_a_note = name.bytes().all(|b| b.is_ascii_digit());
+        if of_a_note && !keep.contains(&name) {
             let _ = safefs::remove_any(&e.path());
         }
+    }
+    // (a presentation written by hand stays)
+    if std::fs::symlink_metadata(dir.join("README.md")).is_ok_and(|m| m.is_file()) {
+        return Ok(());
     }
     safefs::write_atomic(
         &dir.join("README.md"),
@@ -576,13 +616,19 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
             ))
         }
     };
-    let remote = read_remote(&dir);
-    let (upserts, deletes, final_notes) = merge(&notes, &remote, &synced, remote_exists, settings.last_sync);
+    let (remote, unread) = read_repo(&dir);
+    let (upserts, mut deletes, mut final_notes) = merge(&notes, &remote, &synced, remote_exists, settings.last_sync);
+    // a note whose file is there and cannot be read is not a deleted one: this computer's
+    // stays, and goes back to the repository
+    let unknown: BTreeSet<u64> = unread.iter().filter_map(|n| id_in_name(n)).collect();
+    deletes.retain(|id| !unknown.contains(id));
+    let written: BTreeSet<u64> = final_notes.iter().map(|n| n.id).collect();
+    final_notes.extend(notes.iter().filter(|n| unknown.contains(&n.id) && !written.contains(&n.id)).cloned());
 
     // bring attachments of incoming notes into the library folder
     bring_in_attachments(&dir, &upserts);
     // rewrite the repository content from the merged notes
-    if let Err(e) = write_repo(&dir, &final_notes) {
+    if let Err(e) = write_repo(&dir, &final_notes, &unread) {
         return fail(crate::i18n::trf("Écriture impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
     }
     if let Err(e) = git(&dir, &["add", "-A"], &auth) {
@@ -608,10 +654,21 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
         }
     }
     let base_modified = notes.iter().map(|n| (n.id, n.modified)).collect();
-    let message = crate::i18n::trf(
-        "Synchronisé : {0} reçue(s), {1} supprimée(s), {2} note(s) dans le dépôt",
-        &[("0", &upserts.len()), ("1", &deletes.len()), ("2", &final_notes.len())],
+    let received = crate::i18n::trn(upserts.len(), "{n} note reçue", "{n} notes reçues", &[]);
+    let deleted = crate::i18n::trn(deletes.len(), "{n} supprimée", "{n} supprimées", &[]);
+    let mut message = crate::i18n::trf(
+        "Synchronisé : {received}, {deleted}, {all} dans le dépôt",
+        &[("received", &received), ("deleted", &deleted), ("all", &final_notes.len())],
     );
+    if !unread.is_empty() {
+        message.push_str(". ");
+        message.push_str(&crate::i18n::trn(
+            unread.len(),
+            "{n} note du dépôt n’a pas pu être lue : elle y est gardée telle quelle.",
+            "{n} notes du dépôt n’ont pas pu être lues : elles y sont gardées telles quelles.",
+            &[],
+        ));
+    }
     Outcome {
         ok: true,
         message,
