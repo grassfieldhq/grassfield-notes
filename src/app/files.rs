@@ -939,7 +939,7 @@ impl GrassApp {
                     };
                     ui.fonts_mut(|fo| fo.layout_job(job))
                 };
-                let min_h = (ui.available_height() - 40.0).max(200.0);
+                let min_h = (view - 28.0 - 40.0).max(200.0);
                 let selection_before = textedit::saved_selection(ui.ctx(), editor_id);
                 let out = if reading {
                     // selectable but not editable
@@ -965,6 +965,9 @@ impl GrassApp {
                 let resp = out.response.response.clone();
                 if resp.changed() {
                     edited = true;
+                }
+                if !reading {
+                    textedit::click_in_the_blank(ui.ctx(), &blank, editor_id, &out);
                 }
                 let selection = textedit::keep_selection_on_right_click(ui.ctx(), editor_id, selection_before, &out)
                     .or_else(|| out.cursor_range.map(|r| r.as_sorted_char_range()).map(|r| (r.start.0, r.end.0)))

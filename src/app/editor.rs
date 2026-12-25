@@ -501,7 +501,10 @@ impl GrassApp {
         );
         let cache = &mut self.layout_cache;
         let lines = &mut self.line_cache;
+        let view = ui.available_height();
         egui::ScrollArea::vertical().id_salt(("editor-scroll", id)).auto_shrink([false, false]).show(ui, |ui| {
+            // (under the text and its margins: a click there writes too)
+            let blank = ui.interact(ui.clip_rect(), editor_id.with("blank"), Sense::CLICK);
             // keep comfortable margins, and shrink them on narrow windows
             let avail = ui.available_width();
             let pad = if avail < 520.0 { 16.0 } else { 40.0 };
@@ -538,7 +541,7 @@ impl GrassApp {
                     };
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                let min_h = (ui.available_height() - 40.0).max(200.0);
+                let min_h = (view - 28.0 - 40.0).max(200.0);
                 let out = if trashed {
                     // a note in the trash is read-only, but its text can still be selected and copied
                     let mut ro: &str = note.text.as_str();
@@ -570,6 +573,11 @@ impl GrassApp {
                 if let Some(r) = out.cursor_range {
                     let rr = r.as_sorted_char_range();
                     new_cursor = Some((rr.start.0, rr.end.0));
+                }
+                if !trashed {
+                    if let Some(at) = textedit::click_in_the_blank(&ctx, &blank, editor_id, &out) {
+                        new_cursor = Some((at, at));
+                    }
                 }
                 if let Some(kept) = textedit::keep_selection_on_right_click(&ctx, editor_id, selection_before, &out) {
                     new_cursor = Some(kept);
