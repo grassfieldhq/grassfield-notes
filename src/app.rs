@@ -76,6 +76,7 @@ enum Action {
     DeleteForever(u64),
     Duplicate(u64),
     Export(u64, Format),
+    Print(u64),
     CopyText(u64),
     SetFilter(Filter),
     NewNote,
@@ -157,6 +158,8 @@ pub struct GrassApp {
     save_as_panel: Option<(files::ConflictPrompt, std::sync::mpsc::Receiver<crate::portal::Answer>)>,
     /// an export whose destination is being chosen in the system's Save panel
     export_panel: Option<(ExportTarget, Format, std::sync::mpsc::Receiver<crate::portal::Answer>)>,
+    /// a note on its way to the system's Print panel
+    print_panel: Option<std::sync::mpsc::Receiver<crate::portal::Printed>>,
     /// a link or file waiting for the user's go-ahead
     pending_open: Option<OpenRequest>,
     /// a file in conflict waits for the user's choice
@@ -545,6 +548,11 @@ impl GrassApp {
                     }
                 }
                 Action::Export(id, kind) => self.export(ctx, &[id], kind),
+                Action::Print(id) => {
+                    if let Some(n) = self.lib.get(id).cloned() {
+                        self.print(ctx, n, Library::attachment_dir(id));
+                    }
+                }
                 Action::CopyText(id) => {
                     if let Some(n) = self.lib.get(id) {
                         ctx.copy_text(n.text.clone());
@@ -761,6 +769,39 @@ impl GrassApp {
         }
     }
 
+    /// Print a note (or a file opened on its own): the PDF it would be exported as goes to
+    /// the system's Print panel.
+    pub(crate) fn print(&mut self, ctx: &egui::Context, note: model::Note, pics: PathBuf) {
+        if self.print_panel.is_some() {
+            self.notify(ctx, crate::i18n::tr("Une impression attend déjà votre réponse."));
+            return;
+        }
+        let title = note.title();
+        let title = if title.is_empty() { crate::i18n::tr("Nouvelle note").to_string() } else { title };
+        self.print_panel = Some(crate::portal::print(ctx, title, move || export::print_copy(&note, &pics)));
+    }
+
+    fn poll_print(&mut self, ctx: &egui::Context) {
+        use crate::portal::Printed;
+        use std::sync::mpsc::TryRecvError;
+        let answer = match self.print_panel.as_ref().map(|rx| rx.try_recv()) {
+            None | Some(Err(TryRecvError::Empty)) => return,
+            Some(Ok(answer)) => answer,
+            Some(Err(TryRecvError::Disconnected)) => Printed::Cancelled,
+        };
+        self.print_panel = None;
+        match answer {
+            Printed::Cancelled => {}
+            Printed::Sent => self.notify(ctx, crate::i18n::tr("Envoyé à l’impression")),
+            // (no Print panel here: the PDF opens, to be printed from there)
+            Printed::NoPanel(pdf) => {
+                let _ = crate::platform::open_path(&pdf);
+                self.notify(ctx, crate::i18n::tr("La note s’ouvre en PDF : imprimez-la depuis cette fenêtre."));
+            }
+            Printed::Failed(e) => self.notify(ctx, crate::i18n::trf("Impression impossible : {e}", &[("e", &e)])),
+        }
+    }
+
     fn export_to_folder(&mut self, ctx: &egui::Context, ids: &[u64], format: Format, dir: PathBuf) {
         let mut count = 0;
         let mut last_err = None;
@@ -971,6 +1012,7 @@ impl GrassApp {
         self.poll_secret(ctx);
         self.poll_export_panel(ctx);
         self.poll_save_as(ctx);
+        self.poll_print(ctx);
         if let Some(job) = &self.sync_job {
             if let Some(out) = job.poll() {
                 self.sync_job = None;
@@ -1113,6 +1155,10 @@ impl GrassApp {
                     self.show_settings = !self.show_settings;
                     continue;
                 }
+                C::Print => {
+                    self.print_shown(ctx);
+                    continue;
+                }
                 C::Pin | C::Sketch | C::Duplicate | C::Archive | C::Trash | C::Export => {
                     if let Some(id) = note {
                         self.actions.push(match command {
@@ -1131,6 +1177,20 @@ impl GrassApp {
         }
     }
 
+    /// Print what the window shows: the file in front, else the note.
+    fn print_shown(&mut self, ctx: &egui::Context) {
+        if self.show_settings {
+            return;
+        }
+        match self.active_file.and_then(|i| self.files.get(i)) {
+            Some(f) => {
+                let (note, pics) = (f.as_note(), f.dir());
+                self.print(ctx, note, pics);
+            }
+            None => self.actions.extend(self.selected.map(Action::Print)),
+        }
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // Shift+Insert, Ctrl+Insert and Shift+Delete: the clipboard keys GTK and Qt honour (and the Emoji panel sends)
         textedit::legacy_clipboard_keys(ctx);
@@ -1141,6 +1201,7 @@ impl GrassApp {
         let mut focus = false;
         let mut info = false;
         let mut pin = false;
+        let mut print = false;
         let mut trash = false;
         let mut settings = false;
         let mut export = false;
@@ -1152,6 +1213,7 @@ impl GrassApp {
             search = i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::F));
             info = i.consume_shortcut(&KeyboardShortcut::new(cmd_shift, Key::I));
             pin = i.consume_shortcut(&KeyboardShortcut::new(cmd_shift, Key::P));
+            print = i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::P));
             // Ctrl+Delete deletes a word while typing, so it only trashes the note when no text field is focused.
             trash = !typing && i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Delete));
             settings = i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Comma));
@@ -1175,6 +1237,9 @@ impl GrassApp {
         }
         if settings {
             self.show_settings = !self.show_settings;
+        }
+        if print {
+            self.print_shown(ctx);
         }
         if let Some(id) = self.selected {
             if pin {

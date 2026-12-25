@@ -370,6 +370,8 @@ impl GrassApp {
                 ui.close();
             }
         };
+        item(ui, Symbol::Printer, tr("Imprimer…"), Action::Print(id));
+        ui.separator();
         item(ui, Symbol::Archive, if archived { tr("Désarchiver") } else { tr("Archiver") }, Action::ToggleArchive(id));
         item(ui, Symbol::Trash, tr("Mettre à la corbeille"), Action::Trash(id));
     }

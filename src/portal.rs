@@ -57,6 +57,65 @@ pub fn ask(ctx: &eframe::egui::Context, title: String, ask: Ask, folder: Option<
     rx
 }
 
+/// What became of a print.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub enum Printed {
+    Sent,
+    Cancelled,
+    /// no Print panel on this system: the PDF, to be opened instead
+    NoPanel(PathBuf),
+    Failed(String),
+}
+
+/// Show the system's Print panel for the PDF that `make` writes, on a thread of its own.
+pub fn print(
+    ctx: &eframe::egui::Context,
+    title: String,
+    make: impl FnOnce() -> std::io::Result<PathBuf> + Send + 'static,
+) -> Receiver<Printed> {
+    let (tx, rx) = channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let answer = match make() {
+            Err(e) => Printed::Failed(e.to_string()),
+            Ok(pdf) => print_file(&title, &pdf).unwrap_or(Printed::NoPanel(pdf)),
+        };
+        let _ = tx.send(answer);
+        ctx.request_repaint();
+    });
+    rx
+}
+
+#[cfg(target_os = "linux")]
+fn print_file(title: &str, pdf: &Path) -> Option<Printed> {
+    use ashpd::desktop::print::{PrintOptions, PrintProxy};
+    use ashpd::desktop::ResponseError;
+    std::env::var_os("DBUS_SESSION_BUS_ADDRESS")?;
+    let file = std::fs::File::open(pdf).ok()?;
+    async_io::block_on(async {
+        // (a portal without a Print panel says so here, or never answers)
+        let proxy = within(START_TIMEOUT, async {
+            portal_version("org.freedesktop.portal.Print").await.ok()?;
+            PrintProxy::new().await.ok()
+        })
+        .await?;
+        let asked = async {
+            let request = proxy.print(None, title, &file, PrintOptions::default().set_modal(true)).await?;
+            request.response()
+        };
+        match within(ANSWER_TIMEOUT, async { Some(asked.await) }).await? {
+            Ok(()) => Some(Printed::Sent),
+            Err(ashpd::Error::Response(ResponseError::Cancelled)) => Some(Printed::Cancelled),
+            Err(_) => None,
+        }
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn print_file(_: &str, _: &Path) -> Option<Printed> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 fn run(title: &str, ask: Ask, folder: Option<&Path>) -> Answer {
     use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
@@ -102,7 +161,7 @@ fn run(title: &str, ask: Ask, folder: Option<&Path>) -> Answer {
     let result = async_io::block_on(async {
         // a portal that does not even say it has a FileChooser within a few seconds is
         // not there; one that never answers the panel is given up much later
-        within(START_TIMEOUT, async { filechooser_version().await.ok() }).await?;
+        within(START_TIMEOUT, async { portal_version("org.freedesktop.portal.FileChooser").await.ok() }).await?;
         within(ANSWER_TIMEOUT, async { Some(show.await) }).await
     });
     match result {
@@ -122,18 +181,14 @@ async fn within<T>(limit: std::time::Duration, fut: impl std::future::Future<Out
     .await
 }
 
-/// The FileChooser portal's version, which only a running portal with a FileChooser
-/// backend can give.
+/// The version of a portal's `interface`, which only a running portal with a backend for it
+/// can give.
 #[cfg(target_os = "linux")]
-async fn filechooser_version() -> ashpd::zbus::Result<u32> {
+async fn portal_version(interface: &'static str) -> ashpd::zbus::Result<u32> {
     let conn = ashpd::zbus::Connection::session().await?;
-    let proxy = ashpd::zbus::Proxy::new(
-        &conn,
-        "org.freedesktop.portal.Desktop",
-        "/org/freedesktop/portal/desktop",
-        "org.freedesktop.portal.FileChooser",
-    )
-    .await?;
+    let proxy =
+        ashpd::zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", interface)
+            .await?;
     proxy.get_property::<u32>("version").await
 }
 

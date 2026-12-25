@@ -32,6 +32,7 @@ pub enum Command {
     Import,
     Scan,
     Export,
+    Print,
     SaveFile,
     CloseFile,
     Undo,
@@ -95,6 +96,7 @@ fn menus(l: &Look) -> Vec<(&'static str, Vec<Line>)> {
                 line(tr("Importer des notes (.md, .txt)…"), "", C::Import).when(library),
                 line(tr("Numériser un document…"), "", C::Scan).when(library),
                 line(tr("Exporter en Markdown…"), "Control+Shift+E", C::Export).when(l.note),
+                line(tr("Imprimer…"), "Control+P", C::Print).when(l.note || l.file),
                 separator(),
                 line(tr("Enregistrer le fichier"), "Control+S", C::SaveFile).when(l.file),
                 line(tr("Fermer le fichier"), "Control+W", C::CloseFile).when(l.file),
@@ -433,8 +435,8 @@ mod tests {
         let l = note();
         assert_eq!(command_of(&l, line_id(0, 0)), Some(Command::NewNote));
         assert_eq!(command_of(&l, line_id(0, 2)), None); // a separator
-        assert_eq!(command_of(&l, line_id(0, 7)), None); // save: no file is open
-        assert_eq!(command_of(&Look { file: true, ..l }, line_id(0, 7)), Some(Command::SaveFile));
+        assert_eq!(command_of(&l, line_id(0, 8)), None); // save: no file is open
+        assert_eq!(command_of(&Look { file: true, ..l }, line_id(0, 8)), Some(Command::SaveFile));
         for id in [-1, 0, 99, 100, 9999, i32::MIN, i32::MAX] {
             assert_eq!(command_of(&l, id), None);
         }

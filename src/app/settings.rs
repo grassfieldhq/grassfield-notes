@@ -588,9 +588,10 @@ impl GrassApp {
                 (crate::i18n::tr("Ctrl+Entrée"), crate::i18n::tr("Cocher / décocher la tâche")),
                 (crate::i18n::tr("Ctrl+clic"), crate::i18n::tr("Ouvrir un lien ou un tag")),
                 (crate::i18n::tr("Ctrl+Maj+F"), crate::i18n::tr("Mode concentration")),
-                (crate::i18n::tr("Ctrl+Maj+I"), "Infos sur la note"),
+                (crate::i18n::tr("Ctrl+Maj+I"), crate::i18n::tr("Infos sur la note")),
                 (crate::i18n::tr("Ctrl+Maj+P"), crate::i18n::tr("Épingler")),
                 (crate::i18n::tr("Ctrl+Maj+E"), crate::i18n::tr("Exporter en Markdown")),
+                ("Ctrl+P", crate::i18n::tr("Imprimer (note ou fichier affiché)")),
                 ("Ctrl+,", crate::i18n::tr("Réglages")),
                 (crate::i18n::tr("Échap"), crate::i18n::tr("Fermer les réglages")),
             ] {
