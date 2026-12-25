@@ -785,7 +785,7 @@ impl Library {
         } else {
             [
             (
-                "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l'ouvrir).\n\n#bienvenue",
+                "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l’ouvrir).\n\n#bienvenue",
                 0,
                 true,
             ),
@@ -795,7 +795,7 @@ impl Library {
                 false,
             ),
             (
-                "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l'équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
+                "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l’équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
                 7200,
                 false,
             ),
@@ -805,12 +805,12 @@ impl Library {
                 false,
             ),
             (
-                "# Extrait de code utile\n\nPour compter les lignes d'un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l'équipe.\n\n#travail/projets #code",
+                "# Extrait de code utile\n\nPour compter les lignes d’un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l’équipe.\n\n#travail/projets #code",
                 86400 * 2,
                 false,
             ),
             (
-                "# Lectures de l'été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lecture",
+                "# Lectures de l’été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lecture",
                 86400 * 5,
                 false,
             ),
@@ -858,7 +858,7 @@ pub fn format_date(ts: i64) -> String {
     let today = chrono::Local::now().date_naive();
     let d = dt.date_naive();
     if d == today {
-        dt.format("%H:%M").to_string()
+        clock_time(&dt)
     } else if Some(d) == today.pred_opt() {
         crate::i18n::tr("Hier").to_string()
     } else if (today - d).num_days() < 7 {
@@ -874,13 +874,25 @@ pub fn format_date(ts: i64) -> String {
         use chrono::Datelike;
         days[d.weekday().num_days_from_monday() as usize].to_string()
     } else {
-        dt.format(crate::i18n::tr("%d/%m/%Y")).to_string()
+        format_day(d)
     }
+}
+
+pub fn format_day(d: chrono::NaiveDate) -> String {
+    d.format(crate::i18n::tr("%d/%m/%Y")).to_string()
+}
+
+/// "15:58", or "3:58 PM" where the rest of the screen writes the time so.
+fn clock_time(dt: &chrono::DateTime<chrono::Local>) -> String {
+    dt.format(if crate::system::twelve_hours() { "%-I:%M %p" } else { "%H:%M" }).to_string()
 }
 
 pub fn format_full_date(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
-        .map(|d| d.with_timezone(&chrono::Local).format(crate::i18n::tr("%d/%m/%Y à %H:%M")).to_string())
+        .map(|d| {
+            let d = d.with_timezone(&chrono::Local);
+            crate::i18n::trf("{day} à {time}", &[("day", &format_day(d.date_naive())), ("time", &clock_time(&d))])
+        })
         .unwrap_or_default()
 }
 

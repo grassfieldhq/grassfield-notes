@@ -132,31 +132,87 @@ pub fn follow(ctx: &eframe::egui::Context) {
 /// `windows.controlsSide` of Grassfield's settings (the portal has no word for it).
 #[cfg(target_os = "linux")]
 fn controls_right() -> bool {
-    let Some(file) = dirs::config_dir().map(|d| d.join("grassfield").join("grassfield.json")) else { return false };
-    // (a settings file is small; anything else there is not one)
-    if !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() < 1 << 20) {
-        return false;
-    }
-    let text = std::fs::read_to_string(file).unwrap_or_default();
-    side_is_right(&text)
+    setting(&grassfield_settings(), "/windows/controlsSide").as_deref() == Some("right")
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn side_is_right(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text)
-        .ok()
-        .and_then(|v| v.pointer("/windows/controlsSide").and_then(|s| s.as_str().map(|s| s == "right")))
-        .unwrap_or(false)
+/// The text of Grassfield's settings file ("" when there is none).
+fn grassfield_settings() -> String {
+    let Some(file) = dirs::config_dir().map(|d| d.join("grassfield").join("grassfield.json")) else {
+        return String::new();
+    };
+    // (a settings file is small; anything else there is not one)
+    if !std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() < 1 << 20) {
+        return String::new();
+    }
+    std::fs::read_to_string(file).unwrap_or_default()
+}
+
+fn setting(text: &str, path: &str) -> Option<String> {
+    let all = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    all.pointer(path)?.as_str().map(str::to_string)
+}
+
+/// The time is written "3:58 PM" rather than "15:58": as the session's clock says
+/// (Grassfield: Settings › Date and time), else as the computer's region does. Looked at
+/// again now and then: it can change while the window is open.
+pub fn twelve_hours() -> bool {
+    use std::time::{Duration, Instant};
+    static KNOWN: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, is)) = known.filter(|(at, _)| at.elapsed() < Duration::from_secs(10)) {
+        return is;
+    }
+    let chosen = if grassfield() { setting(&grassfield_settings(), "/menubar/clockHours") } else { None };
+    let region = ["LC_ALL", "LC_TIME", "LANG"].iter().find_map(|v| std::env::var(v).ok().filter(|v| !v.is_empty()));
+    let is = clock_is_12(chosen.as_deref(), &region.unwrap_or_default());
+    *known = Some((Instant::now(), is));
+    is
+}
+
+/// `region`: a locale ("en_US.UTF-8"). The regions are those whose short time has AM and PM
+/// in the common locale data (CLDR), which the menu bar follows too.
+fn clock_is_12(chosen: Option<&str>, region: &str) -> bool {
+    match chosen {
+        Some("12") => return true,
+        Some("24") => return false,
+        _ => {}
+    }
+    let name = region.split(['.', '@']).next().unwrap_or("");
+    let (language, country) = name.split_once('_').unwrap_or((name, ""));
+    const ENGLISH: [&str; 20] = [
+        "", "US", "CA", "AU", "NZ", "IN", "PH", "PK", "SG", "HK", "MY", "PR", "JM", "TT", "BB", "BS", "GH", "ZM", "MW",
+        "AG",
+    ];
+    const OTHERS: [&str; 19] = [
+        "hi", "ko", "bn", "ur", "am", "el", "sq", "ta", "te", "so", "ti", "fil", "ms", "gu", "mr", "kn", "ml", "pa",
+        "km",
+    ];
+    match language {
+        "en" => ENGLISH.contains(&country),
+        "es" => !matches!(country, "" | "ES"),
+        "ar" => country != "MA",
+        "zh" => country == "TW",
+        other => OTHERS.contains(&other),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn the_side_of_the_buttons_is_read_from_grassfield_settings() {
-        assert!(super::side_is_right(r#"{"windows": {"controlsSide": "right"}}"#));
-        assert!(!super::side_is_right(r#"{"windows": {"controlsSide": "left"}}"#));
-        assert!(!super::side_is_right(r#"{"windows": {}}"#));
-        assert!(!super::side_is_right("not json"));
+        let side = |text| super::setting(text, "/windows/controlsSide");
+        assert_eq!(side(r#"{"windows": {"controlsSide": "right"}}"#).as_deref(), Some("right"));
+        assert_eq!((side(r#"{"windows": {}}"#), side("not json")), (None, None));
+    }
+
+    #[test]
+    fn the_time_is_written_as_the_rest_of_the_screen() {
+        let is = super::clock_is_12;
+        // the region's habit
+        assert!(is(None, "en_US.UTF-8") && is(Some("auto"), "en_US.UTF-8") && is(None, "en"));
+        assert!(!is(None, "en_GB.UTF-8") && !is(None, "fr_FR.UTF-8") && !is(None, "de_DE") && !is(None, "C.UTF-8"));
+        // the clock's own setting comes first
+        assert!(is(Some("12"), "fr_FR.UTF-8") && !is(Some("24"), "en_US.UTF-8"));
     }
 
     #[test]

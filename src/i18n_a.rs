@@ -313,14 +313,6 @@ pub const ROWS: &[[&str; 6]] = &[
         "Esta nota está na lixeira.",
     ],
     [
-        "{words} mots · {chars} caractères · {mins} min de lecture",
-        "{words} words · {chars} characters · {mins} min read",
-        "{words} palabras · {chars} caracteres · {mins} min de lectura",
-        "{words} Wörter · {chars} Zeichen · {mins} Min. Lesezeit",
-        "{words} parole · {chars} caratteri · {mins} min di lettura",
-        "{words} palavras · {chars} caracteres · {mins} min de leitura",
-    ],
-    [
         "Modifiée le {0}",
         "Modified {0}",
         "Modificada el {0}",
@@ -467,14 +459,6 @@ pub const ROWS: &[[&str; 6]] = &[
         "Svuotare il cestino?",
         "Esvaziar a lixeira?",
     ],
-    [
-        "{n} note(s) seront effacées pour de bon.",
-        "{n} note(s) will be permanently deleted.",
-        "{n} nota(s) se borrarán para siempre.",
-        "{n} Notiz(en) werden endgültig gelöscht.",
-        "{n} nota/e verranno eliminate definitivamente.",
-        "{n} nota(s) serão apagadas de vez.",
-    ],
     // dates
     ["Hier", "Yesterday", "Ayer", "Gestern", "Ieri", "Ontem"],
     ["lun.", "Mon", "lun.", "Mo.", "lun", "seg."],
@@ -486,12 +470,12 @@ pub const ROWS: &[[&str; 6]] = &[
     ["dim.", "Sun", "dom.", "So.", "dom", "dom."],
     ["%d/%m/%Y", "%b %-d, %Y", "%d/%m/%Y", "%d.%m.%Y", "%d/%m/%Y", "%d/%m/%Y"],
     [
-        "%d/%m/%Y à %H:%M",
-        "%b %-d, %Y at %H:%M",
-        "%d/%m/%Y a las %H:%M",
-        "%d.%m.%Y um %H:%M",
-        "%d/%m/%Y alle %H:%M",
-        "%d/%m/%Y às %H:%M",
+        "{day} à {time}",
+        "{day} at {time}",
+        "{day} a las {time}",
+        "{day} um {time}",
+        "{day} alle {time}",
+        "{day} às {time}",
     ],
     // text context menu and pasted pictures
     ["Couper", "Cut", "Cortar", "Ausschneiden", "Taglia", "Cortar"],
