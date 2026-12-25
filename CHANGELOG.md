@@ -5,6 +5,44 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Notes are never lost
+Fixes for the audit of the whole app of December 2026.
+- A library that cannot be read (permissions, a damaged file, a newer version) is reported on its own screen and left as it is. The sample notes never replace it.
+- A failed save stays marked as unsaved, is tried again, and a banner says why. Closing the window asks first.
+- A second window shows your real notes, read-only, follows what the first one saves, and takes over when it is closed. The lock belongs to the system, so nothing blocks the app after a crash.
+- Questions before anything that cannot be undone: *Delete forever*, removing a document, removing or merging a tag, leaving a sketch or a crop, cropping a sketch.
+- Keyboard shortcuts no longer act on a note hidden behind the settings or a Markdown file.
+- A sketch too large to be opened again is refused when it is saved, and one that cannot be read is never replaced by an empty page.
+- Crop keeps the original picture (*Back to the original*).
+- A Markdown file that cannot be saved can be saved elsewhere, tried again or given up; on a full disk its old text stays whole.
+
+### Sync
+- Changing the repository, an interrupted sync, a git in another language, a personal git configuration (signing, hooks) or a damaged local copy no longer lose notes or block sync.
+- Pinned, archived and trashed states, and removed documents, reach the other computers.
+- A note that cannot be read in the repository is kept here. A note changed on two computers keeps the older text as a separate note. A note erased elsewhere goes to the trash.
+- When half of your notes or more disappear from the repository, sync stops and asks.
+- Files in the repository that are not from the app are left alone. The sample notes of a new computer are not added to a notebook that has notes.
+- Every git command has a time limit. Automatic syncs are silent when nothing changed.
+
+### Exports
+- PDF and JPG: paragraphs of any length, page breaks between lines, bold, italic, links, nested lists, code in a fixed-width font, transparency, emoji and other scripts. A very long note becomes several JPG files.
+- Word and RTF include pictures, links and nested lists. HTML and ePub convert links, `[[note links]]`, `__bold__` and numbered lists.
+- TXT keeps the text as written (`E=mc2`, web addresses, code).
+- A TextBundle of a standalone Markdown file includes its pictures.
+- A file is replaced only once the new one is complete, and exporting several notes says which ones failed.
+
+### Changed
+- WebP, GIF, BMP and TIFF pictures are shown, cropped and exported, and phone photos are turned the right way.
+- Pictures named like `photo (1).png` are shown in the text, on the full width of the column.
+- Scanned PDFs are read (with `pdftoppm` and Tesseract), and documents added before Tesseract was installed are read once it is.
+- Duplicating a note copies its documents. Emptying the trash erases them.
+- `_italic_`, `~~~` code blocks, addresses with parentheses, and `Ctrl+click` on `[text](address)` work in notes.
+- Tags: `#section` in a link and boxes in a code block no longer count; the tree is in the right order; invalid names are refused.
+- Markdown files: closing a tab in the background keeps the one on screen, mixed line endings are kept, encoded links such as `caf%C3%A9.md` open.
+- The light/dark button returns to the theme you had chosen, and the width of the sidebar is kept.
+- Windows and macOS: the app starts in the system's language, and the file chooser reaches the other disks.
+- `Ctrl+Shift+Z` redoes in sketches. The list of shortcuts is complete.
+
 ### Security
 Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026-11-08.md](docs/SECURITY-AUDIT-2026-11-08.md).
 - Sync never follows links committed to the repository, and never reads or writes outside its folders.
