@@ -366,7 +366,20 @@ pub(super) fn write_new_complete(dir: &std::path::Path, name: &str, bytes: &[u8]
     }
     let linked = std::fs::hard_link(&tmp, dir.join(name));
     let _ = std::fs::remove_file(&tmp);
-    linked
+    match linked {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        // no hard links there (FAT, exFAT, some network folders): written directly, still
+        // never over an existing file
+        Err(_) => {
+            let path = dir.join(name);
+            let done = crate::safefs::write_new(&path, bytes, 0o600);
+            if done.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::AlreadyExists) {
+                let _ = std::fs::remove_file(&path);
+            }
+            done
+        }
+    }
 }
 
 /// Store a pasted picture in `dir` as `stem.png` (or `stem 2.png`…): refused above `max_side` pixels per side or
@@ -525,10 +538,11 @@ mod tests {
     fn the_app_never_takes_the_clipboard_or_editing_chords() {
         // Ctrl+C/X/V become clipboard events in egui-winit only while nothing consumes them, and Ctrl+A/Z/Y reach
         // the text field as keys: no shortcut of the app may use them. The one exception is the sketch editor's
-        // Ctrl+Z (sketcher.rs), which runs while the sketch window, not a text field, has the keys.
+        // Ctrl+Z and Ctrl+Y (sketcher.rs), which run while the sketch window, not a text field, has the keys.
         let files = [
             ("app.rs", include_str!("../app.rs")),
             ("attachments.rs", include_str!("attachments.rs")),
+            ("confirm.rs", include_str!("confirm.rs")),
             ("editor.rs", include_str!("editor.rs")),
             ("files.rs", include_str!("files.rs")),
             ("imageedit.rs", include_str!("imageedit.rs")),
@@ -547,7 +561,7 @@ mod tests {
                     || line.contains("consume_key(Modifiers::COMMAND, ");
                 for key in ["Key::C)", "Key::V)", "Key::X)", "Key::A)", "Key::Z)", "Key::Y)"] {
                     if plain_cmd && line.contains(key) {
-                        if file == "sketcher.rs" && key == "Key::Z)" {
+                        if file == "sketcher.rs" && matches!(key, "Key::Z)" | "Key::Y)") {
                             sketch_undo += 1;
                             continue;
                         }
@@ -556,7 +570,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(sketch_undo, 1, "the sketch editor's own undo is expected once");
+        assert_eq!(sketch_undo, 2, "the sketch editor's own undo and redo are expected once each");
     }
 
     #[test]

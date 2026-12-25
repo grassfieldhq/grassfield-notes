@@ -76,30 +76,12 @@ impl GrassApp {
         let start = note.text[..ba].rfind('\n').map(|x| x + 1).unwrap_or(0);
         let end = note.text[bb..].find('\n').map(|x| bb + x).unwrap_or(note.text.len());
         let block = note.text[start..end].to_string();
-        let known = ["- [ ] ", "- [x] ", "- [X] ", "> ", "- ", "* ", "###### ", "##### ", "#### ", "### ", "## ", "# "];
-        let lines: Vec<&str> = block.split('\n').collect();
-        let all_have = lines.iter().all(|l| l.starts_with(prefix));
-        let mut out = Vec::new();
-        for l in &lines {
-            let mut s = l.to_string();
-            if all_have {
-                s = s[prefix.len()..].to_string();
-            } else {
-                for k in known {
-                    if let Some(r) = s.strip_prefix(k) {
-                        s = r.to_string();
-                        break;
-                    }
-                }
-                s = format!("{prefix}{s}");
-            }
-            out.push(s);
-        }
-        let new_block = out.join("\n");
+        let new_block = toggle_prefix(&block, prefix);
+        let single = !block.contains('\n');
         note.text.replace_range(start..end, &new_block);
         let start_c = Self::byte_to_char(&note.text, start);
         let end_c = start_c + new_block.chars().count();
-        if lines.len() == 1 {
+        if single {
             self.pending_cursor = Some((end_c, end_c));
         } else {
             self.pending_cursor = Some((start_c, end_c));
@@ -267,7 +249,8 @@ impl GrassApp {
                 self.focus_mode = !self.focus_mode;
             }
             Self::toolbar_sep(ui, &t);
-            let has_note = self.selected.and_then(|id| self.lib.get(id)).map(|n| !n.trashed).unwrap_or(false);
+            let has_note =
+                self.can_edit() && self.selected.and_then(|id| self.lib.get(id)).map(|n| !n.trashed).unwrap_or(false);
             // On narrow editors only the most used buttons stay visible; the rest go in an "Aa" menu
             // so the toolbar never pushes the note text out of view.
             let compact = ui.available_width() < 665.0;
@@ -335,7 +318,7 @@ impl GrassApp {
                                 .on_hover_text(crate::i18n::tr("Joindre un document, une image ou un PDF"))
                                 .clicked()
                             {
-                                self.actions.push(Action::PickFiles(Purpose::Attach));
+                                self.actions.push(Action::AttachTo(id));
                             }
                             if ui
                                 .add(
@@ -404,6 +387,8 @@ impl GrassApp {
         }
 
         let trashed = self.lib.get(id).map(|n| n.trashed).unwrap_or(false);
+        // shown but not changed: in the trash, or in a second window
+        let locked = trashed || !self.can_edit();
         if trashed {
             egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.5)).inner_margin(Margin::symmetric(16, 8)).show(
                 ui,
@@ -417,7 +402,7 @@ impl GrassApp {
                             self.actions.push(Action::Restore(id));
                         }
                         if ui.button(crate::i18n::tr("Effacer pour de bon")).clicked() {
-                            self.actions.push(Action::DeleteForever(id));
+                            self.actions.push(Action::Ask(Confirm::DeleteForever(id)));
                         }
                     });
                 },
@@ -458,7 +443,7 @@ impl GrassApp {
                 });
             });
 
-        self.attachments_bar(ui, id, trashed);
+        self.attachments_bar(ui, id, locked);
 
         let settings = self.lib.settings.clone();
         // pictures shown inside the text: (file name, texture, is it an editable sketch)
@@ -499,7 +484,7 @@ impl GrassApp {
         let mut toggle_line_at: Option<usize> = None;
         // Ctrl+Enter toggles the to-do on the cursor line. It is taken before the editor
         // runs so it never also inserts a new line.
-        if ctx.memory(|m| m.has_focus(editor_id)) && !trashed {
+        if ctx.memory(|m| m.has_focus(editor_id)) && !locked {
             let ce = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Enter)));
             if ce {
                 if let Some(text) = self.lib.get(id).map(|n| n.text.clone()) {
@@ -538,7 +523,7 @@ impl GrassApp {
         }
         // A picture pasted with Ctrl+V (an image and no text on the clipboard) goes into the note, as a dropped one.
         let pasted_image =
-            if ctx.memory(|m| m.has_focus(editor_id)) && !trashed { textedit::take_pasted_image(&ctx) } else { None };
+            if ctx.memory(|m| m.has_focus(editor_id)) && !locked { textedit::take_pasted_image(&ctx) } else { None };
         // the selection before this frame, for a right-click that lands on it
         let selection_before = textedit::saved_selection(&ctx, editor_id);
         let focus_editor = std::mem::take(&mut self.focus_editor);
@@ -590,7 +575,7 @@ impl GrassApp {
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
                 let min_h = (ui.available_height() - 40.0).max(200.0);
-                let out = if trashed {
+                let out = if locked {
                     // a note in the trash is read-only, but its text can still be selected and copied
                     let mut ro: &str = note.text.as_str();
                     egui::TextEdit::multiline(&mut ro)
@@ -625,7 +610,7 @@ impl GrassApp {
                 if let Some(kept) = textedit::keep_selection_on_right_click(&ctx, editor_id, selection_before, &out) {
                     new_cursor = Some(kept);
                 }
-                textedit::context_menu(&resp, editor_id, !trashed, new_cursor.or(selection_before), &note.text);
+                textedit::context_menu(&resp, editor_id, !locked, new_cursor.or(selection_before), &note.text);
 
                 // Check boxes, quotes, rules and pictures drawn over the text.
                 let galley = out.galley.clone();
@@ -637,13 +622,12 @@ impl GrassApp {
                         text: &note.text,
                         galley: &galley,
                         gpos,
-                        clip: out.text_clip_rect,
                         resp: &resp,
                         width: w,
                         font_size: settings.font_size,
                         theme: &t,
                         pics: &pics,
-                        editable: !trashed,
+                        editable: !locked,
                     },
                 );
                 if ov.clicked_box.is_some() {
@@ -698,7 +682,7 @@ impl GrassApp {
         }
         if let Some(b) = ctrl_click {
             if let Some(text) = self.lib.get(id).map(|n| n.text.clone()) {
-                self.follow_link(&ctx, &text, b);
+                self.follow_link(&ctx, id, &text, b);
             }
         }
         if changed {
@@ -706,7 +690,7 @@ impl GrassApp {
         }
 
         // formatting shortcuts while editing
-        if ctx.memory(|m| m.has_focus(editor_id)) && !trashed {
+        if ctx.memory(|m| m.has_focus(editor_id)) && !locked {
             let (b, i, x, h, k) = ctx.input_mut(|inp| {
                 (
                     inp.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::B)),
@@ -734,53 +718,121 @@ impl GrassApp {
         }
     }
 
-    fn follow_link(&mut self, _ctx: &egui::Context, text: &str, byte: usize) {
-        let byte = byte.min(text.len());
-        let ls = text[..byte].rfind('\n').map(|x| x + 1).unwrap_or(0);
-        let le = text[ls..].find('\n').map(|x| ls + x).unwrap_or(text.len());
-        let line = &text[ls..le];
-        let off = byte - ls;
-        // wiki links
-        let mut start = 0;
-        while let Some(s) = line[start..].find("[[") {
-            let s = start + s;
-            if let Some(e) = line[s + 2..].find("]]") {
-                let e = s + 2 + e + 2;
-                if off >= s && off <= e {
-                    let title = line[s + 2..e - 2].trim().to_string();
-                    if !title.is_empty() {
-                        self.actions.push(Action::OpenTitle(title));
-                    }
-                    return;
-                }
-                start = e;
+    /// Ctrl+click in a note: open the link or the tag under the pointer.
+    fn follow_link(&mut self, ctx: &egui::Context, id: u64, text: &str, byte: usize) {
+        use crate::inline::LinkKind;
+        if let Some((s, e)) = model::tag_spans_full(text).into_iter().find(|(s, e)| byte >= *s && byte <= *e) {
+            self.actions.push(Action::SetFilter(Filter::Tag(text[s + 1..e].to_lowercase())));
+            return;
+        }
+        let Some(link) = crate::inline::link_at(text, byte) else { return };
+        let target = link.target;
+        if target.is_empty() || target.starts_with('#') {
+            return;
+        }
+        if link.kind == LinkKind::Wiki {
+            self.actions.push(Action::OpenTitle(target));
+        } else if crate::platform::is_web_link(&target) {
+            // notes may come from a synced repository: show the address first
+            self.pending_open = Some(OpenRequest::Link(target));
+        } else {
+            // a document of the note, or another note named like a file
+            let name = crate::inline::percent_decode(&target);
+            let attached = self.lib.get(id).is_some_and(|n| n.attachments.iter().any(|a| a.name == name));
+            let title = name.trim_end_matches(".md").to_string();
+            if attached {
+                self.actions.push(Action::OpenAttachment(id, name));
+            } else if link.kind == LinkKind::Markdown && self.lib.find_by_title(&title).is_some() {
+                self.actions.push(Action::OpenTitle(title));
             } else {
-                break;
+                self.notify(ctx, crate::i18n::trf("Ce type de lien n'est pas pris en charge : {0}", &[("0", &target)]));
             }
         }
-        // tags
-        for (s, e) in tag_spans(line) {
-            if off >= s && off <= e {
-                self.actions.push(Action::SetFilter(Filter::Tag(line[s + 1..e].to_lowercase())));
-                return;
-            }
+    }
+}
+
+/// The marker a line starts with, after its indentation: a to-do, a bullet, a number, a
+/// quote or a heading. Returns its length in bytes.
+fn line_marker(rest: &str) -> usize {
+    if model::todo_state(rest).is_some() {
+        // "- [ ] ", or "- [ ]" at the end of the line
+        return if rest[5..].starts_with(' ') { 6 } else { 5 };
+    }
+    for m in ["- ", "* ", "+ ", "> "] {
+        if rest.starts_with(m) {
+            return 2;
         }
-        // urls
-        for scheme in ["https://", "http://"] {
-            let mut st = 0;
-            while let Some(p) = line[st..].find(scheme) {
-                let s = st + p;
-                let e = line[s..].find(|c: char| c.is_whitespace() || c == ')').map(|x| s + x).unwrap_or(line.len());
-                if off >= s && off <= e {
-                    // notes may come from a synced repository: show the address first
-                    self.pending_open = Some(OpenRequest::Link(line[s..e].to_string()));
-                    return;
-                }
-                st = e.max(s + 1);
-                if st >= line.len() {
-                    break;
-                }
-            }
+    }
+    let digits = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if (1..=9).contains(&digits) && (rest[digits..].starts_with(". ") || rest[digits..].starts_with(") ")) {
+        return digits + 2;
+    }
+    let hashes = rest.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&hashes) && rest[hashes..].starts_with(' ') {
+        return hashes + 1;
+    }
+    0
+}
+
+/// Give every line of a block the same prefix ("# ", "- ", "- [ ] ", "> "), in place of the
+/// one it has; or remove it when every line has it already. Indentation is kept for lists,
+/// and blank lines between others stay blank.
+fn toggle_prefix(block: &str, prefix: &str) -> String {
+    let lines: Vec<&str> = block.split('\n').collect();
+    let several = lines.len() > 1;
+    let has = |rest: &str| {
+        if prefix == "- [ ] " {
+            return model::todo_state(rest).is_some();
         }
+        // a to-do starts with "- " but is not a bullet
+        rest.starts_with(prefix) && model::todo_state(rest).is_none()
+    };
+    let parts: Vec<(&str, &str)> = lines
+        .iter()
+        .map(|l| {
+            let rest = l.trim_start_matches([' ', '\t']);
+            (&l[..l.len() - rest.len()], rest)
+        })
+        .collect();
+    let blank = |rest: &str| several && rest.trim().is_empty();
+    let all_have = parts.iter().filter(|(_, r)| !blank(r)).all(|(_, r)| has(r));
+    let keep_indent = prefix.starts_with("- ");
+    let out: Vec<String> = parts
+        .iter()
+        .map(|(indent, rest)| {
+            if blank(rest) {
+                return format!("{indent}{rest}");
+            }
+            let text = &rest[line_marker(rest)..];
+            if all_have {
+                format!("{indent}{text}")
+            } else if keep_indent {
+                format!("{indent}{prefix}{text}")
+            } else {
+                format!("{prefix}{text}")
+            }
+        })
+        .collect();
+    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::toggle_prefix;
+
+    #[test]
+    fn list_buttons_change_one_kind_of_line_into_another() {
+        assert_eq!(toggle_prefix("- [ ] x", "- "), "- x");
+        assert_eq!(toggle_prefix("- x", "- "), "x");
+        assert_eq!(toggle_prefix("- [x] x", "- [ ] "), "x");
+        assert_eq!(toggle_prefix("  - x", "- [ ] "), "  - [ ] x");
+        assert_eq!(toggle_prefix("  - x", "- "), "  x");
+        assert_eq!(toggle_prefix("1. x\n12) y", "- "), "- x\n- y");
+        assert_eq!(toggle_prefix("a\n\n- b", "- "), "- a\n\n- b");
+        assert_eq!(toggle_prefix("### T", "# "), "# T");
+        assert_eq!(toggle_prefix("# T", "# "), "T");
+        assert_eq!(toggle_prefix("", "- [ ] "), "- [ ] ");
+        assert_eq!(toggle_prefix("- [ ]", "- "), "- ");
+        assert_eq!(toggle_prefix("#tag", "- "), "- #tag");
     }
 }

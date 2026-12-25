@@ -64,16 +64,20 @@ pub fn read_regular(path: &Path, links: Links, max: u64) -> std::io::Result<Vec<
 
 /// A path written in a document (a picture or a link target), resolved inside the
 /// document's folder `base` only: absolute paths and ".." are refused, and once links are
-/// resolved the real path must still be inside `base`. Returns that real path.
+/// resolved the real path must still be inside `base`. Returns that real path. The name is
+/// tried as it is written, then with its "%C3%A9" escapes decoded.
 pub fn confine(base: &Path, written: &str) -> Option<PathBuf> {
-    let decoded = written.replace("%20", " ");
-    let rel = Path::new(&decoded);
-    if decoded.is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
-        return None;
-    }
     let root = base.canonicalize().ok()?;
-    let real = root.join(rel).canonicalize().ok()?;
-    real.starts_with(&root).then_some(real)
+    let decoded = crate::inline::percent_decode(written);
+    let found = [written, decoded.as_str()].into_iter().find_map(|name| {
+        let rel = Path::new(name);
+        if name.is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
+            return None;
+        }
+        let real = root.join(rel).canonicalize().ok()?;
+        real.starts_with(&root).then_some(real)
+    });
+    found
 }
 
 /// True when `path` is a real folder (not a link to one).
@@ -355,12 +359,13 @@ fn write_in_place(path: &Path, meta: &std::fs::Metadata, bytes: &[u8], backups: 
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // first of all, may it be written at all? (opening changes nothing; no backup is left
+    // behind by a save that cannot even start)
+    let mut f = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
     let backup = backups.join(format!("{name}.{}-{seq}.bak", std::process::id()));
     let old = read_regular(path, Links::Refuse, 1 << 30)?;
     write_new(&backup, &old, 0o600)?;
     let done = (|| -> std::io::Result<()> {
-        let mut f =
-            std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
         let now = f.metadata()?;
         // still the same regular file that was checked
         if !now.is_file() || now.ino() != meta.ino() || now.dev() != meta.dev() {

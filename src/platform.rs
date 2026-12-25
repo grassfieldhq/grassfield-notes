@@ -9,7 +9,17 @@ pub fn open(target: &str) -> Result<(), String> {
     let target = target.strip_prefix("file://").unwrap_or(target).to_string();
     let mut cmd = opener(&target);
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    launch(cmd)
+}
+
+/// Start a program and forget it. On Unix a program that ends stays in the process list
+/// until its parent looks at it, so a thread waits for it.
+fn launch(mut cmd: Command) -> Result<(), String> {
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 pub fn open_path(path: &Path) -> Result<(), String> {
@@ -37,7 +47,7 @@ pub fn reveal(path: &Path) -> Result<(), String> {
         opener(&folder.to_string_lossy())
     };
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    launch(cmd)
 }
 
 /// A web or mail address that may be opened (after the user saw it).

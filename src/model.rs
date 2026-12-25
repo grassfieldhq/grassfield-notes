@@ -1,7 +1,8 @@
 //! Notes, tags, filters and saving to disk.
 
+use crate::inline::{self, Fences, LineKind};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 pub fn now() -> i64 {
@@ -20,6 +21,10 @@ pub struct Note {
     pub archived: bool,
     #[serde(default)]
     pub trashed: bool,
+    /// When the note was last pinned, archived, thrown away or restored (0: never). Kept
+    /// apart from `modified`, so these changes travel without looking like an edit.
+    #[serde(default)]
+    pub state_modified: i64,
     /// Scanned documents, images and PDFs attached to the note.
     #[serde(default)]
     pub attachments: Vec<Attachment>,
@@ -57,30 +62,21 @@ impl Note {
         parse_tags(&self.text)
     }
 
-    pub fn has_open_todo(&self) -> bool {
-        self.text.lines().any(|l| {
-            let t = l.trim_start();
-            t.starts_with("- [ ]") || t.starts_with("* [ ]")
-        })
+    /// Pin, archive, throw away or restore: the change is dated so that a sync carries it.
+    pub fn set_state(&mut self, change: impl FnOnce(&mut Note)) {
+        change(self);
+        self.state_modified = now().max(self.state_modified + 1);
     }
 
+    /// (done, total)
     pub fn todo_counts(&self) -> (usize, usize) {
-        let mut done = 0;
-        let mut total = 0;
-        for l in self.text.lines() {
-            let t = l.trim_start();
-            if t.starts_with("- [ ]") || t.starts_with("* [ ]") {
-                total += 1;
-            } else if t.starts_with("- [x]")
-                || t.starts_with("- [X]")
-                || t.starts_with("* [x]")
-                || t.starts_with("* [X]")
-            {
-                total += 1;
-                done += 1;
-            }
-        }
-        (done, total)
+        self.todos().fold((0, 0), |(d, t), done| (d + done as usize, t + 1))
+    }
+
+    /// Every to-do of the note (true when done); lines of code are not to-dos.
+    fn todos(&self) -> impl Iterator<Item = bool> + '_ {
+        let mut fences = Fences::default();
+        self.text.lines().filter(move |l| fences.feed(l) == LineKind::Text).filter_map(todo_state)
     }
 
     /// Plain text preview of the body (everything after the title line).
@@ -93,8 +89,13 @@ impl Note {
             }
         }
         let mut out = String::new();
+        let mut fences = Fences::default();
         for l in lines {
-            let p = strip_markdown_line(l);
+            let p = match fences.feed(l) {
+                LineKind::Text => strip_markdown_line(l),
+                LineKind::Fence => continue,
+                LineKind::Code => l.trim().to_string(),
+            };
             if p.is_empty() {
                 continue;
             }
@@ -125,22 +126,81 @@ pub fn note_title(text: &str) -> String {
     String::new()
 }
 
+/// Whether a line is a to-do, and whether it is done.
+pub fn todo_state(line: &str) -> Option<bool> {
+    let t = line.trim_start_matches([' ', '\t']);
+    let rest = t.strip_prefix("- [").or_else(|| t.strip_prefix("* ["))?;
+    if rest.starts_with(" ]") {
+        Some(false)
+    } else if rest.starts_with("x]") || rest.starts_with("X]") {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 /// The file name of a picture line `![caption](file)`, if the line is one.
 pub fn image_ref(line: &str) -> Option<&str> {
     let t = line.trim();
     let rest = t.strip_prefix("![")?;
     let close = rest.find("](")?;
     let mut name = rest[close + 2..].strip_suffix(')')?.trim();
-    // ![alt](file "title") and ![alt](<file with spaces>)
+    // ![alt](<file with spaces>) holds any name; its brackets end it
+    if let Some(inner) = name.strip_prefix('<') {
+        let end = inner.find('>')?;
+        let after = inner[end + 1..].trim();
+        let ok = end > 0 && (after.is_empty() || (after.starts_with('"') && after.ends_with('"')));
+        return ok.then_some(&inner[..end]);
+    }
+    // ![alt](file "title")
     if let Some(i) = name.find(" \"") {
         name = name[..i].trim_end();
     }
-    if let Some(inner) = name.strip_prefix('<').and_then(|n| n.strip_suffix('>')) {
-        name = inner;
+    // "photo (1).png" is a name; "a.png) and (b" is the end of one link and another text
+    let mut depth = 0i32;
+    for c in name.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth < 0 {
+            return None;
+        }
     }
-    (!name.is_empty() && !name.contains('(') && !name.contains(')')).then_some(name)
+    (!name.is_empty() && depth == 0).then_some(name)
 }
 
+/// The line that shows a picture file in a note: `![](name)`, or `![](<name>)` for a name
+/// that would not be read back otherwise.
+pub fn image_line(name: &str) -> String {
+    let plain = format!("![]({name})");
+    if image_ref(&plain) == Some(name) {
+        plain
+    } else {
+        format!("![](<{name}>)")
+    }
+}
+
+/// Change the lines that show the picture `old`: to `new`, or removed when None.
+pub fn replace_image_lines(text: &str, old: &str, new: Option<&str>) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut fences = Fences::default();
+    for line in text.split_inclusive('\n') {
+        if fences.feed(line) != LineKind::Text || image_ref(line) != Some(old) {
+            out.push_str(line);
+        } else if let Some(new) = new {
+            out.push_str(&image_line(new));
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// A line as plain words: no heading, list or style symbols. Only symbols that really
+/// style something are removed, so "E=mc2", "2*3" or an address stay whole.
 pub fn strip_markdown_line(line: &str) -> String {
     if image_ref(line).is_some() {
         return String::new();
@@ -148,117 +208,105 @@ pub fn strip_markdown_line(line: &str) -> String {
     let mut t = line.trim();
     // headings
     let hashes = t.chars().take_while(|c| *c == '#').count();
-    if hashes > 0 && hashes <= 6 && t[hashes..].starts_with(' ') {
-        t = t[hashes..].trim_start();
+    if hashes > 0 && hashes <= 6 && (t[hashes..].starts_with(' ') || t.len() == hashes) {
+        return crate::markdown::plain(t[hashes..].trim()).trim().to_string();
     }
-    for p in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "> ", "- ", "* ", "+ "] {
+    for p in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "* [X] ", "> ", "- ", "* ", "+ "] {
         if let Some(rest) = t.strip_prefix(p) {
             t = rest;
             break;
         }
     }
-    if t.starts_with("```") || t == "---" || t == "***" {
+    if t.starts_with("```") || t.starts_with("~~~") || t == "---" || t == "***" || t == "___" {
         return String::new();
     }
-    let mut s = String::with_capacity(t.len());
-    let mut chars = t.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '*' | '~' | '=' | '`' => {}
-            '_' if chars.peek() == Some(&'_') => {}
-            '[' if chars.peek() == Some(&'[') => {
-                chars.next();
-            }
-            ']' if chars.peek() == Some(&']') => {
-                chars.next();
-            }
-            _ => s.push(c),
-        }
-    }
-    s.trim().to_string()
+    crate::markdown::plain(t).trim().to_string()
 }
 
 fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || c == '/' || c == '-' || c == '_'
 }
 
-/// Returns (byte_start, byte_end) of every `#tag` in a line of text.
-pub fn tag_spans(text: &str) -> Vec<(usize, usize)> {
+/// Returns (byte_start, byte_end) of every `#tag` in a line of text. A `#` inside a code
+/// span or a link (`[x](#section)`, `[[Note #2b]]`, an address) is not a tag.
+pub fn tag_spans(line: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
-    let bytes: Vec<(usize, char)> = text.char_indices().collect();
+    if !line.contains('#') {
+        return out;
+    }
+    let parts = inline::parts(line);
+    let mut skip: Vec<(usize, usize)> = parts.code;
+    skip.extend(parts.links.iter().map(|l| (l.start, l.end)));
+    skip.sort_unstable();
+    let mut skip = skip.into_iter().peekable();
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
     let mut i = 0;
-    let mut in_code = false;
-    while i < bytes.len() {
-        let (bi, c) = bytes[i];
-        if c == '`' {
-            in_code = !in_code;
+    while i < chars.len() {
+        let (bi, c) = chars[i];
+        while skip.peek().is_some_and(|(_, e)| *e <= bi) {
+            skip.next();
         }
-        if c == '\n' {
-            in_code = false;
+        if skip.peek().is_some_and(|(s, _)| *s <= bi) || c != '#' {
+            i += 1;
+            continue;
         }
-        if c == '#' && !in_code {
-            let prev_ok = i == 0 || bytes[i - 1].1.is_whitespace() || bytes[i - 1].1 == '(';
-            let next_ok =
-                i + 1 < bytes.len() && is_tag_char(bytes[i + 1].1) && bytes[i + 1].1 != '/' && bytes[i + 1].1 != '-';
-            if prev_ok && next_ok {
-                let mut j = i + 1;
-                while j < bytes.len() && is_tag_char(bytes[j].1) {
-                    j += 1;
-                }
-                // trim trailing slashes / dashes
-                while j > i + 1 && matches!(bytes[j - 1].1, '/' | '-') {
-                    j -= 1;
-                }
-                let end = if j < bytes.len() { bytes[j].0 } else { text.len() };
-                // ignore pure numbers like #1
-                let name = &text[bi + 1..end];
-                if !name.chars().all(|c| c.is_ascii_digit()) {
-                    out.push((bi, end));
-                }
-                i = j;
-                continue;
-            }
+        let prev_ok = i == 0 || chars[i - 1].1.is_whitespace() || chars[i - 1].1 == '(';
+        let mut j = i + 1;
+        while j < chars.len() && is_tag_char(chars[j].1) {
+            j += 1;
         }
-        i += 1;
+        // trim trailing slashes / dashes
+        while j > i + 1 && matches!(chars[j - 1].1, '/' | '-') {
+            j -= 1;
+        }
+        let end = if j < chars.len() { chars[j].0 } else { line.len() };
+        if prev_ok && valid_tag(&line[bi + 1..end]) {
+            out.push((bi, end));
+            i = j;
+        } else {
+            i += 1;
+        }
     }
     out
+}
+
+/// Whether `#name` is read as a tag: letters, digits, "-", "_" and "/" between levels, not
+/// only digits (`#1` is a number).
+pub fn valid_tag(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(is_tag_char)
+        && !name.starts_with(['/', '-'])
+        && !name.ends_with(['/', '-'])
+        && !name.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A tag typed by hand, as it is written in notes: spaces become dashes. None when no such
+/// tag can exist.
+pub fn clean_tag(typed: &str) -> Option<String> {
+    let t = typed.trim().trim_start_matches('#').to_lowercase();
+    let t = t.split_whitespace().collect::<Vec<_>>().join("-");
+    let t = t.split('/').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/");
+    valid_tag(&t).then_some(t)
 }
 
 pub fn parse_tags(text: &str) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    let mut in_fence = false;
-    for line in text.lines() {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence {
-            continue;
-        }
-        for (s, e) in tag_spans(line) {
-            set.insert(line[s + 1..e].to_lowercase());
-        }
-    }
-    set
+    tag_spans_full(text).into_iter().map(|(s, e)| text[s + 1..e].to_lowercase()).collect()
 }
 
-/// Wiki links `[[Title]]` found in a text.
+/// Wiki links `[[Title]]` found in a text (not in its code).
 pub fn wiki_links(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(s) = rest.find("[[") {
-        let after = &rest[s + 2..];
-        if let Some(e) = after.find("]]") {
-            let name = &after[..e];
-            if !name.contains('\n') && !name.trim().is_empty() {
-                out.push(name.trim().to_string());
-            }
-            rest = &after[e + 2..];
-        } else {
-            break;
-        }
-    }
-    out
+    let mut fences = Fences::default();
+    text.lines()
+        .filter(|l| fences.feed(l) == LineKind::Text && l.contains("[["))
+        .flat_map(|l| inline::parts(l).links)
+        .filter(|l| l.kind == inline::LinkKind::Wiki && !l.target.is_empty())
+        .map(|l| l.target)
+        .collect()
+}
+
+/// A title as compared by links: case, spaces and style symbols do not matter.
+fn title_key(title: &str) -> String {
+    crate::markdown::plain(title.trim()).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -286,6 +334,11 @@ pub struct Settings {
     pub editor_font: EditorFont,
     pub dim_markup: bool,
     pub sidebar_width: f32,
+    #[serde(default = "default_list_width")]
+    pub list_width: f32,
+    /// the last theme used of the other kind (light or dark), for the light / dark button
+    #[serde(default)]
+    pub other_theme: Option<usize>,
     #[serde(default)]
     pub icon: usize,
     /// Interface language; None follows the computer's language.
@@ -294,6 +347,10 @@ pub struct Settings {
     pub language: Option<crate::i18n::Lang>,
     #[serde(default)]
     pub sync: SyncSettings,
+}
+
+fn default_list_width() -> f32 {
+    320.0
 }
 
 /// Where and how notes are synced with a GitHub repository.
@@ -319,6 +376,23 @@ pub struct SyncSettings {
     pub last_sync: i64,
 }
 
+impl SyncSettings {
+    /// The branch notes go to.
+    pub fn branch(&self) -> &str {
+        match self.branch.trim() {
+            "" => "main",
+            b => b,
+        }
+    }
+
+    /// Repository and branch, written the same way however the address was typed.
+    pub fn target(&self) -> String {
+        let url = self.repo_url.trim().trim_end_matches('/');
+        let url = url.strip_suffix(".git").unwrap_or(url);
+        format!("{url} {}", self.branch())
+    }
+}
+
 fn legacy_language() -> Option<crate::i18n::Lang> {
     Some(crate::i18n::Lang::Fr)
 }
@@ -335,11 +409,36 @@ impl Default for Settings {
             editor_font: EditorFont::Sans,
             dim_markup: true,
             sidebar_width: 230.0,
+            list_width: default_list_width(),
+            other_theme: None,
             icon: 0,
             language: None,
             sync: SyncSettings::default(),
         }
     }
+}
+
+/// A note as it was after a sync.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SyncBase {
+    /// fingerprint of its text
+    pub text: u64,
+    /// its documents, with the fingerprint of each file
+    pub attachments: BTreeMap<String, u64>,
+}
+
+/// FNV-1a: the same on every computer and in every version of the app (it is saved).
+pub fn fingerprint(s: &str) -> u64 {
+    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// What was found where the notes are kept.
+pub enum Loaded {
+    Ready(Box<Library>),
+    /// no library yet: a first start
+    Missing,
+    /// there is one, but it cannot be read: it must never be written over
+    Unreadable(String),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -353,16 +452,37 @@ pub struct Library {
     /// Notes that were present in the GitHub repository after the last sync.
     #[serde(default)]
     pub synced_ids: BTreeSet<u64>,
-    /// Parsed tags per note, refreshed once per frame so filters and counts don't re-parse.
+    /// The repository and branch `synced_ids` and `synced_base` are about: they mean
+    /// nothing for another one.
+    #[serde(default)]
+    pub synced_with: String,
+    /// What each note was after the last sync, to tell which side changed it since.
+    #[serde(default)]
+    pub synced_base: BTreeMap<u64, SyncBase>,
+    /// Notes erased on another computer, kept here in the trash: they are not sent again
+    /// unless they are restored.
+    #[serde(default)]
+    pub sync_erased: BTreeSet<u64>,
+    /// Empty pictures (and scanned PDFs) were read again since their reader is installed.
+    #[serde(default)]
+    pub read_images: bool,
+    #[serde(default)]
+    pub read_scans: bool,
+    /// Tags and to-dos per note, refreshed once per frame so filters and counts don't
+    /// read every text again.
     #[serde(skip)]
-    index: std::collections::HashMap<u64, (u64, std::rc::Rc<BTreeSet<String>>)>,
+    index: std::collections::HashMap<u64, Indexed>,
 }
 
-fn text_hash(s: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    s.hash(&mut h);
-    h.finish()
+/// What the lists need to know about a note's text.
+#[derive(Clone, Debug)]
+struct Indexed {
+    modified: i64,
+    len: usize,
+    hash: u64,
+    tags: std::rc::Rc<BTreeSet<String>>,
+    /// (done, total)
+    todos: (usize, usize),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -434,23 +554,73 @@ impl Library {
         Self::data_dir().join("attachments").join(note_id.to_string())
     }
 
-    pub fn load_or_sample() -> Self {
+    /// Read the saved library. A file that is there but cannot be read (permissions, a
+    /// damaged disk, a value written by a newer version) is reported, never replaced.
+    pub fn load() -> Loaded {
         let p = Self::data_path();
-        Self::secure_data_dir();
-        if let Ok(s) = std::fs::read_to_string(&p) {
-            if let Ok(lib) = serde_json::from_str::<Library>(&s) {
-                return lib;
+        let bytes = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
+            Err(e) => return Loaded::Unreadable(e.to_string()),
+        };
+        let text = match String::from_utf8(bytes) {
+            Ok(t) => t,
+            Err(e) => return Loaded::Unreadable(e.to_string()),
+        };
+        match serde_json::from_str::<Library>(&text) {
+            Ok(mut lib) => {
+                // libraries saved before repositories were told apart: what they remember is
+                // about the repository in their settings
+                if lib.synced_with.is_empty() && !lib.synced_ids.is_empty() {
+                    lib.synced_with = lib.settings.sync.target();
+                }
+                Loaded::Ready(Box::new(lib))
             }
-            // keep a copy of an unreadable file instead of overwriting it
-            let _ = crate::safefs::copy_regular(
-                &p,
-                crate::safefs::Links::Refuse,
-                &p.with_extension("json.bak"),
-                1 << 30,
-                0o600,
-            );
+            Err(e) => Loaded::Unreadable(e.to_string()),
         }
-        Self::sample()
+    }
+
+    /// Put an unreadable library aside under a dated name, so a new one can be started.
+    /// Returns where it went.
+    pub fn set_unreadable_aside() -> std::io::Result<PathBuf> {
+        let p = Self::data_path();
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        for k in 1..100 {
+            let ext = if k == 1 { format!("json.{stamp}.bak") } else { format!("json.{stamp}-{k}.bak") };
+            let to = p.with_extension(ext);
+            if std::fs::symlink_metadata(&to).is_err() {
+                std::fs::rename(&p, &to)?;
+                return Ok(to);
+            }
+        }
+        Err(std::io::ErrorKind::AlreadyExists.into())
+    }
+
+    /// Delete the notes for good, with their documents.
+    pub fn erase(&mut self, gone: impl Fn(&Note) -> bool) -> usize {
+        let before = self.notes.len();
+        self.notes.retain(|n| {
+            if gone(n) {
+                let dir = Self::attachment_dir(n.id);
+                if crate::safefs::is_real_dir(&dir) {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                return false;
+            }
+            true
+        });
+        let left: BTreeSet<u64> = self.notes.iter().map(|n| n.id).collect();
+        self.sync_erased.retain(|id| left.contains(id));
+        before - self.notes.len()
+    }
+
+    /// Copy a note, with its documents.
+    pub fn duplicate(&mut self, id: u64) -> Option<u64> {
+        let (text, attachments) = self.get(id).map(|n| (n.text.clone(), n.attachments.clone()))?;
+        let new = self.new_note(text);
+        let kept = copy_attachments(id, new, attachments);
+        self.get_mut(new)?.attachments = kept;
+        Some(new)
     }
 
     /// Create the data folder when it does not exist yet: private to its owner (0700).
@@ -533,6 +703,7 @@ impl Library {
             pinned: false,
             archived: false,
             trashed: false,
+            state_modified: 0,
             attachments: Vec::new(),
         });
         id
@@ -547,30 +718,56 @@ impl Library {
     }
 
     pub fn find_by_title(&self, title: &str) -> Option<u64> {
-        let tl = title.to_lowercase();
-        self.notes.iter().filter(|n| !n.trashed).find(|n| n.title().to_lowercase() == tl).map(|n| n.id)
+        let key = title_key(title);
+        self.notes.iter().filter(|n| !n.trashed).find(|n| title_key(&n.title()) == key).map(|n| n.id)
     }
 
-    /// Re-parse tags only for notes whose text changed since the last call.
+    /// Read again only the notes whose text changed since the last call. A text changes with
+    /// its `modified` date, which counts seconds: only notes edited just now need a look
+    /// inside to be sure.
     pub fn refresh_index(&mut self) {
+        let recent = now() - 2;
         let mut next = std::collections::HashMap::with_capacity(self.notes.len());
         for n in &self.notes {
-            let h = text_hash(&n.text);
-            let entry = match self.index.get(&n.id) {
-                Some((old, tags)) if *old == h => (h, tags.clone()),
-                _ => (h, std::rc::Rc::new(n.tags())),
+            let old = self.index.get(&n.id).filter(|o| o.modified == n.modified && o.len == n.text.len());
+            let entry = match old {
+                Some(o) if n.modified < recent => o.clone(),
+                _ => {
+                    let hash = fingerprint(&n.text);
+                    match self.index.get(&n.id).filter(|o| o.hash == hash) {
+                        Some(o) => Indexed { modified: n.modified, len: n.text.len(), ..o.clone() },
+                        None => Indexed {
+                            modified: n.modified,
+                            len: n.text.len(),
+                            hash,
+                            tags: std::rc::Rc::new(n.tags()),
+                            todos: n.todo_counts(),
+                        },
+                    }
+                }
             };
             next.insert(n.id, entry);
         }
         self.index = next;
     }
 
+    /// Forget what is known about the texts (after a sync, which may change a text
+    /// without changing its date).
+    pub fn reset_index(&mut self) {
+        self.index.clear();
+    }
+
     /// Tags of a note, from the index when it is current.
     pub fn tags_of(&self, n: &Note) -> std::rc::Rc<BTreeSet<String>> {
         match self.index.get(&n.id) {
-            Some((_, tags)) => tags.clone(),
+            Some(i) => i.tags.clone(),
             None => std::rc::Rc::new(n.tags()),
         }
+    }
+
+    /// (done, total) to-dos of a note, from the index when it is current.
+    pub fn todos_of(&self, n: &Note) -> (usize, usize) {
+        self.index.get(&n.id).map(|i| i.todos).unwrap_or_else(|| n.todo_counts())
     }
 
     pub fn matches(&self, n: &Note, filter: &Filter) -> bool {
@@ -581,7 +778,10 @@ impl Library {
             Filter::All => true,
             Filter::Pinned => n.pinned,
             Filter::Untagged => self.tags_of(n).is_empty(),
-            Filter::Todo => n.has_open_todo(),
+            Filter::Todo => {
+                let (done, total) = self.todos_of(n);
+                done < total
+            }
             Filter::Today => {
                 let today = chrono::Local::now().date_naive();
                 let d = chrono::DateTime::from_timestamp(n.modified, 0)
@@ -634,33 +834,31 @@ impl Library {
         v.into_iter().map(|n| n.id).collect()
     }
 
-    /// All tags used by live (not trashed) notes, including parents of nested tags.
-    pub fn all_tags(&self) -> BTreeSet<String> {
+    /// All tags of the notes shown in the lists (not thrown away nor archived), including
+    /// parents of nested tags, each parent right before its children.
+    pub fn all_tags(&self) -> Vec<String> {
         let mut set = BTreeSet::new();
-        for n in self.notes.iter().filter(|n| !n.trashed) {
+        for n in self.notes.iter().filter(|n| !n.trashed && !n.archived) {
             for t in self.tags_of(n).iter() {
-                let mut acc = String::new();
-                for part in t.split('/') {
-                    if part.is_empty() {
-                        continue;
-                    }
-                    if !acc.is_empty() {
-                        acc.push('/');
-                    }
-                    acc.push_str(part);
-                    set.insert(acc.clone());
+                let mut path: Vec<&str> = Vec::new();
+                for part in t.split('/').filter(|p| !p.is_empty()) {
+                    path.push(part);
+                    set.insert(path.iter().map(|p| p.to_string()).collect::<Vec<_>>());
                 }
             }
         }
-        set
+        // compared level by level, "travail-perso" never comes between "travail" and "travail/projets"
+        set.into_iter().map(|p| p.join("/")).collect()
+    }
+
+    /// How many notes hold a tag or one of its children, wherever they are.
+    pub fn notes_with_tag(&self, tag: &str) -> usize {
+        self.notes.iter().filter(|n| tag_matches(&self.tags_of(n), tag)).count()
     }
 
     /// Rename a tag (and its children) inside every note.
     pub fn rename_tag(&mut self, old: &str, new: &str) {
-        let new = new.trim().trim_start_matches('#').replace(' ', "-");
-        if new.is_empty() {
-            return;
-        }
+        let Some(new) = clean_tag(new) else { return };
         for n in self.notes.iter_mut() {
             let spans = tag_spans_full(&n.text);
             if spans.is_empty() {
@@ -712,14 +910,14 @@ impl Library {
 
     pub fn backlinks(&self, id: u64) -> Vec<u64> {
         let Some(note) = self.get(id) else { return vec![] };
-        let title = note.title().to_lowercase();
+        let title = title_key(&note.title());
         if title.is_empty() {
             return vec![];
         }
         self.notes
             .iter()
             .filter(|n| n.id != id && !n.trashed)
-            .filter(|n| wiki_links(&n.text).iter().any(|l| l.to_lowercase() == title))
+            .filter(|n| wiki_links(&n.text).iter().any(|l| title_key(l) == title))
             .map(|n| n.id)
             .collect()
     }
@@ -728,42 +926,7 @@ impl Library {
         let mut lib = Library { settings: Settings::default(), ..Default::default() };
         let t = now();
         let english = crate::i18n::lang() != crate::i18n::Lang::Fr;
-        let samples: [(&str, i64, bool); 6] = if english {
-            SAMPLES_EN
-        } else {
-            [
-            (
-                "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l'ouvrir).\n\n#bienvenue",
-                0,
-                true,
-            ),
-            (
-                "# Idées de jardin\n\nCe printemps, essayer une prairie fleurie au fond du terrain.\n\n- Semer du trèfle et de la fétuque\n- Laisser une bande non tondue pour les insectes\n- Installer un petit banc près du noyer\n\n#maison/jardin #idées",
-                3600,
-                false,
-            ),
-            (
-                "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l'équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
-                7200,
-                false,
-            ),
-            (
-                "# Liste de courses\n\n- [ ] Pain complet\n- [ ] Tomates anciennes\n- [x] Café en grains\n- [ ] Fromage de chèvre\n- [ ] Basilic frais\n\n#maison",
-                86400,
-                false,
-            ),
-            (
-                "# Extrait de code utile\n\nPour compter les lignes d'un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l'équipe.\n\n#travail/projets #code",
-                86400 * 2,
-                false,
-            ),
-            (
-                "# Lectures de l'été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lecture",
-                86400 * 5,
-                false,
-            ),
-        ]
-        };
+        let samples = if english { SAMPLES_EN } else { SAMPLES_FR };
         for (text, age, pinned) in samples {
             let id = lib.new_note(text.to_string());
             let n = lib.get_mut(id).unwrap();
@@ -776,15 +939,38 @@ impl Library {
     }
 }
 
+/// Copy the documents of a note to another one; returns those that made it.
+pub fn copy_attachments(from: u64, to: u64, list: Vec<Attachment>) -> Vec<Attachment> {
+    let (src, dst) = (Library::attachment_dir(from), Library::attachment_dir(to));
+    if list.is_empty() || std::fs::create_dir_all(&dst).is_err() {
+        return Vec::new();
+    }
+    let copy = |name: &str| {
+        crate::safefs::copy_regular(&src.join(name), crate::safefs::Links::Refuse, &dst.join(name), 1 << 30, 0o600)
+    };
+    list.into_iter()
+        .filter(|a| {
+            // a sketch keeps its strokes
+            let _ = copy(&crate::sketch::sidecar_name(&a.name));
+            crate::sync::safe_file_name(&a.name).is_some() && copy(&a.name).is_ok()
+        })
+        .collect()
+}
+
+/// An example note nobody touched: never worth sending to a repository that has notes.
+pub fn is_untouched_sample(n: &Note) -> bool {
+    n.state_modified == 0
+        && n.attachments.is_empty()
+        && SAMPLES_EN.iter().chain(SAMPLES_FR.iter()).any(|(text, _, _)| *text == n.text)
+}
+
 /// Tag spans across a whole multi-line text (byte offsets into the text).
 pub fn tag_spans_full(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut offset = 0;
-    let mut in_fence = false;
+    let mut fences = Fences::default();
     for line in text.split_inclusive('\n') {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-        } else if !in_fence {
+        if fences.feed(line) == LineKind::Text {
             for (s, e) in tag_spans(line) {
                 out.push((offset + s, offset + e));
             }
@@ -809,7 +995,7 @@ pub fn format_date(ts: i64) -> String {
         dt.format("%H:%M").to_string()
     } else if Some(d) == today.pred_opt() {
         crate::i18n::tr("Hier").to_string()
-    } else if (today - d).num_days() < 7 {
+    } else if (0..7).contains(&(today - d).num_days()) {
         let days = [
             crate::i18n::tr("lun."),
             crate::i18n::tr("mar."),
@@ -861,6 +1047,40 @@ const SAMPLES_EN: [(&str, i64, bool); 6] = [
     ),
     (
         "# Summer reading\n\n- *The Botanist's Garden*\n- A light detective novel\n- An essay on walking in the woods\n\nGoal: one book every two weeks.\n\n#reading",
+        86400 * 5,
+        false,
+    ),
+];
+
+/// Example notes in French.
+const SAMPLES_FR: [(&str, i64, bool); 6] = [
+    (
+        "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l'ouvrir).\n\n#bienvenue",
+        0,
+        true,
+    ),
+    (
+        "# Idées de jardin\n\nCe printemps, essayer une prairie fleurie au fond du terrain.\n\n- Semer du trèfle et de la fétuque\n- Laisser une bande non tondue pour les insectes\n- Installer un petit banc près du noyer\n\n#maison/jardin #idées",
+        3600,
+        false,
+    ),
+    (
+        "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l'équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
+        7200,
+        false,
+    ),
+    (
+        "# Liste de courses\n\n- [ ] Pain complet\n- [ ] Tomates anciennes\n- [x] Café en grains\n- [ ] Fromage de chèvre\n- [ ] Basilic frais\n\n#maison",
+        86400,
+        false,
+    ),
+    (
+        "# Extrait de code utile\n\nPour compter les lignes d'un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l'équipe.\n\n#travail/projets #code",
+        86400 * 2,
+        false,
+    ),
+    (
+        "# Lectures de l'été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lecture",
         86400 * 5,
         false,
     ),

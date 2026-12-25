@@ -109,7 +109,7 @@ impl GrassApp {
                     if *f == Filter::Trash && count > 0 {
                         resp.context_menu(|ui| {
                             if ui.button(crate::i18n::tr("Vider la corbeille")).clicked() {
-                                self.confirm_empty_trash = true;
+                                self.actions.push(Action::Ask(Confirm::EmptyTrash));
                                 ui.close();
                             }
                         });
@@ -217,7 +217,7 @@ impl GrassApp {
                             ui.close();
                         }
                         if ui.button(crate::i18n::tr("Retirer le tag des notes")).clicked() {
-                            self.actions.push(Action::DeleteTag(tag.clone()));
+                            self.actions.push(Action::Ask(Confirm::DeleteTag(tag.clone())));
                             ui.close();
                         }
                     });
@@ -244,7 +244,15 @@ impl GrassApp {
                         .add(egui::Button::new(egui::RichText::new(icon).color(t.sidebar_text)).frame(false))
                         .on_hover_text(crate::i18n::tr("Basculer clair / sombre"));
                     if b.clicked() {
-                        let next = theme::all().iter().position(|th| th.dark != t.dark).unwrap_or(0);
+                        // back to the last theme used of the other kind
+                        let all = theme::all();
+                        let next = self
+                            .lib
+                            .settings
+                            .other_theme
+                            .filter(|i| all.get(*i).is_some_and(|th| th.dark != t.dark))
+                            .or_else(|| all.iter().position(|th| th.dark != t.dark))
+                            .unwrap_or(0);
                         self.lib.settings.theme = next;
                         self.dirty = true;
                     }

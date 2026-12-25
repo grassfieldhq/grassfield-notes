@@ -17,13 +17,80 @@ pub(super) struct OpenFile {
     read_only: bool,
     /// too large to style: shown as plain text (and read-only)
     plain: bool,
-    /// the file used Windows line endings (kept when saving)
-    crlf: bool,
+    /// the line endings of the file as last read or written
+    endings: Endings,
+    /// no file at that path any more
+    missing: bool,
+    /// a save failed: tried again from this time on
+    retry_at: f64,
     error: Option<String>,
     cache: Option<(u64, egui::text::LayoutJob)>,
     /// styling of each line, so a keystroke only restyles its line
     lines: markdown::LineCache,
     uid: u64,
+}
+
+/// How the lines of a file end. Text is edited with plain newlines; each line that did not
+/// change is written back with the ending it had, new ones with the most common one.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Endings {
+    #[default]
+    Unix,
+    Windows,
+    /// both in one file: every line with its ending (true: Windows)
+    Mixed(Vec<(String, bool)>),
+}
+
+impl Endings {
+    /// The endings of a file, and its text with plain newlines.
+    fn read(text: &str) -> (Endings, String) {
+        let windows = text.matches("\r\n").count();
+        if windows == 0 {
+            return (Endings::Unix, text.to_string());
+        }
+        let plain = text.replace("\r\n", "\n");
+        if windows == text.matches('\n').count() {
+            return (Endings::Windows, plain);
+        }
+        let line = |l: &str| match l.strip_suffix("\r\n") {
+            Some(l) => (l.to_string(), true),
+            None => (l.trim_end_matches('\n').to_string(), false),
+        };
+        (Endings::Mixed(text.split_inclusive('\n').map(line).collect()), plain)
+    }
+
+    fn write(&self, text: &str) -> String {
+        let old = match self {
+            Endings::Unix => return text.to_string(),
+            Endings::Windows => return text.replace('\n', "\r\n"),
+            Endings::Mixed(old) => old,
+        };
+        let lines: Vec<&str> = text.split_inclusive('\n').collect();
+        let bare = |l: &&str| l.trim_end_matches('\n').to_string();
+        let same = |(a, b): &(&&str, &(String, bool))| bare(a) == b.0;
+        let head = lines.iter().zip(old).take_while(same).count();
+        let room = lines.len().min(old.len()) - head;
+        let tail = lines.iter().rev().zip(old.iter().rev()).take(room).take_while(same).count();
+        let most = old.iter().filter(|(_, w)| *w).count() * 2 >= old.len();
+        let mut out = String::with_capacity(text.len() + lines.len());
+        for (k, l) in lines.iter().enumerate() {
+            let windows = if k < head {
+                old[k].1
+            } else if k >= lines.len() - tail {
+                old[old.len() - (lines.len() - k)].1
+            } else {
+                most
+            };
+            match l.strip_suffix('\n') {
+                Some(l) if windows => {
+                    out.push_str(l);
+                    out.push_str("\r\n");
+                }
+                _ => out.push_str(l),
+            }
+        }
+        out
+    }
 }
 
 fn mtime(p: &Path) -> Option<SystemTime> {
@@ -38,11 +105,14 @@ pub(super) enum AfterConflict {
     Quit,
 }
 
-/// A file changed on disk while it had unsaved edits here: the user chooses what to keep.
+/// A file changed on disk while it had unsaved edits here, or could not be saved: the user
+/// chooses what to keep.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct ConflictPrompt {
     pub uid: u64,
     pub then: AfterConflict,
+    /// it could not be saved (otherwise: it changed on disk)
+    pub failed: bool,
 }
 
 /// Save a Markdown file.
@@ -88,7 +158,7 @@ pub(super) const MAX_OPEN_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Read a text file the user asked to open: a regular file (never a named pipe or a
 /// device, which would hang the window), of a bounded size, in UTF-8.
-fn read_text(path: &Path) -> Result<String, String> {
+pub(super) fn read_text(path: &Path) -> Result<String, String> {
     let bytes = crate::safefs::read_regular(path, crate::safefs::Links::Follow, MAX_OPEN_BYTES)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     String::from_utf8(bytes).map_err(|_| trf("{name} n'est pas un fichier texte (UTF-8)", &[("name", &path.display())]))
@@ -98,9 +168,7 @@ impl OpenFile {
     pub fn open(path: &Path, uid: u64) -> Result<Self, String> {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let text = read_text(&path)?;
-        // Windows line endings are edited as plain newlines and written back as they were
-        let crlf = text.contains("\r\n");
-        let text = text.replace("\r\n", "\n");
+        let (endings, text) = Endings::read(&text);
         let plain = text.len() > MAX_EDIT_BYTES;
         let read_only = plain || std::fs::metadata(&path).map(|m| m.permissions().readonly()).unwrap_or(false);
         Ok(Self {
@@ -113,7 +181,9 @@ impl OpenFile {
             conflict: false,
             read_only,
             plain,
-            crlf,
+            endings,
+            missing: false,
+            retry_at: 0.0,
             error: None,
             cache: None,
             lines: Default::default(),
@@ -147,16 +217,13 @@ impl OpenFile {
             pinned: false,
             archived: false,
             trashed: false,
+            state_modified: 0,
             attachments: vec![],
         }
     }
 
     fn disk_text(&self) -> String {
-        if self.crlf {
-            self.text.replace('\n', "\r\n")
-        } else {
-            self.text.clone()
-        }
+        self.endings.write(&self.text)
     }
 
     /// The file changed on disk since it was read or saved here.
@@ -174,19 +241,35 @@ impl OpenFile {
 
     /// Keep this window's text in a new file next to the original ("name (my version).md").
     pub fn save_copy(&self) -> Result<PathBuf, String> {
+        self.save_copy_in(&self.dir())
+    }
+
+    /// The same in another folder.
+    fn save_copy_in(&self, dir: &Path) -> Result<PathBuf, String> {
         let stem = self.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let ext = self.path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         let mine = tr("ma version");
         let mut last = String::new();
         for k in 1..100 {
             let name = if k == 1 { format!("{stem} ({mine}){ext}") } else { format!("{stem} ({mine} {k}){ext}") };
-            match crate::safefs::write_new(&self.dir().join(&name), self.disk_text().as_bytes(), 0o644) {
-                Ok(()) => return Ok(self.dir().join(name)),
+            match crate::safefs::write_new(&dir.join(&name), self.disk_text().as_bytes(), 0o644) {
+                Ok(()) => return Ok(dir.join(name)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(e) => last = e.to_string(),
             }
         }
         Err(last)
+    }
+
+    /// Give up the unsaved edits: they are kept elsewhere, or not wanted.
+    fn discard(&mut self) {
+        self.text = self.saved.clone();
+        self.conflict = false;
+        self.error = None;
+        self.cache = None;
+        if mtime(&self.path).is_some() {
+            self.reload();
+        }
     }
 
     pub fn save(&mut self) -> Result<(), String> {
@@ -195,8 +278,10 @@ impl OpenFile {
         }
         write_file(&self.path, self.disk_text().as_bytes())?;
         self.saved = self.text.clone();
+        self.endings = Endings::read(&self.disk_text()).0;
         self.disk_mtime = mtime(&self.path);
         self.conflict = false;
+        self.missing = false;
         self.error = None;
         Ok(())
     }
@@ -204,8 +289,8 @@ impl OpenFile {
     fn reload(&mut self) {
         match read_text(&self.path) {
             Ok(t) => {
-                self.crlf = t.contains("\r\n");
-                let t = t.replace("\r\n", "\n");
+                let (endings, t) = Endings::read(&t);
+                self.endings = endings;
                 if t.len() > MAX_EDIT_BYTES {
                     self.plain = true;
                     self.read_only = true;
@@ -214,6 +299,7 @@ impl OpenFile {
                 self.text = t;
                 self.disk_mtime = mtime(&self.path);
                 self.conflict = false;
+                self.missing = false;
                 self.error = None;
                 self.cache = None;
             }
@@ -228,8 +314,8 @@ impl OpenFile {
         }
         self.last_check = now_t;
         let m = mtime(&self.path);
-        if m.is_none() {
-            self.error = Some(tr("Le fichier a été déplacé ou supprimé.").to_string());
+        self.missing = m.is_none();
+        if self.missing {
             return;
         }
         if m != self.disk_mtime {
@@ -278,24 +364,53 @@ impl GrassApp {
         }
     }
 
-    fn close_file(&mut self, ctx: &egui::Context, i: usize) {
+    fn close_file(&mut self, i: usize) {
         if i >= self.files.len() {
             return;
         }
-        // never save silently over a file another program changed: ask first
-        if self.files[i].in_conflict() {
+        // never save silently over a file another program changed, nor close one that
+        // cannot be saved: ask first
+        if let Some(p) = self.unsettled(i, AfterConflict::Close) {
             self.active_file = Some(i);
-            self.conflict_prompt = Some(ConflictPrompt { uid: self.files[i].uid, then: AfterConflict::Close });
+            self.conflict_prompt = Some(p);
             return;
         }
-        if self.files[i].dirty() {
-            if let Err(e) = self.files[i].save() {
-                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
-                return;
+        self.files.remove(i);
+        // the file on screen stays on screen when another one is closed
+        self.active_file = match self.active_file {
+            _ if self.files.is_empty() => None,
+            Some(a) if a > i => Some(a - 1),
+            Some(a) => Some(a.min(self.files.len() - 1)),
+            None => None,
+        };
+    }
+
+    /// Save a file, or say what the user has to choose about it.
+    fn unsettled(&mut self, i: usize, then: AfterConflict) -> Option<ConflictPrompt> {
+        let f = &mut self.files[i];
+        if f.in_conflict() {
+            return Some(ConflictPrompt { uid: f.uid, then, failed: false });
+        }
+        if f.dirty() {
+            if let Err(e) = f.save() {
+                f.error = Some(e);
+                return Some(ConflictPrompt { uid: f.uid, then, failed: true });
             }
         }
-        self.files.remove(i);
-        self.active_file = if self.files.is_empty() { None } else { Some(i.min(self.files.len() - 1)) };
+        None
+    }
+
+    /// The first file that needs a choice before the window closes.
+    fn next_unsettled(&mut self) -> bool {
+        for i in 0..self.files.len() {
+            if let Some(p) = self.unsettled(i, AfterConflict::Quit) {
+                self.show_settings = false;
+                self.active_file = Some(i);
+                self.conflict_prompt = Some(p);
+                return true;
+            }
+        }
+        false
     }
 
     /// Export an open file, at `at` (chosen in a Save panel) or in the default export folder.
@@ -313,16 +428,31 @@ impl GrassApp {
         self.notify(ctx, msg);
     }
 
-    /// Before the window closes: files in conflict are settled one by one with the user.
+    /// Before the window closes: notes that could not be saved, a drawing in progress and
+    /// files with unsaved changes are settled with the user.
     pub(super) fn check_quit(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|i| i.viewport().close_requested()) || self.quit_confirmed {
+        if !ctx.input(|i| i.viewport().close_requested()) || self.screenshot.is_some() {
             return;
         }
-        if let Some(i) = self.files.iter_mut().position(|f| f.in_conflict()) {
+        if self.dirty {
+            self.save_now();
+        }
+        let changed_sketch = self.sketcher.as_ref().is_some_and(|s| s.changed());
+        let changed_crop = self.image_editor.as_ref().is_some_and(|e| e.changed());
+        let ask = if changed_sketch {
+            Some(Confirm::LeaveSketch)
+        } else if changed_crop {
+            Some(Confirm::LeaveCrop)
+        } else if self.dirty && self.save_error.is_some() {
+            Some(Confirm::QuitUnsaved)
+        } else {
+            None
+        };
+        if let Some(c) = ask {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.show_settings = false;
-            self.active_file = Some(i);
-            self.conflict_prompt = Some(ConflictPrompt { uid: self.files[i].uid, then: AfterConflict::Quit });
+            self.confirm = Some(c);
+        } else if self.next_unsettled() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
     }
 
@@ -345,21 +475,35 @@ impl GrassApp {
         let mut choice = None;
         egui::Modal::new(Id::unique("file-conflict")).show(ctx, |ui| {
             ui.set_max_width(480.0);
-            ui.label(egui::RichText::new(trf("« {name} » a été modifié par un autre programme pendant que vous le modifiiez ici.", &[("name", &name)])).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
+            let failed = prompt.failed;
+            let title = if failed {
+                trf("« {name} » n'a pas pu être enregistré", &[("name", &name)])
+            } else {
+                trf("« {name} » a été modifié par un autre programme pendant que vous le modifiiez ici.", &[("name", &name)])
+            };
+            let what = if failed {
+                trf(
+                    "{e}\nVos changements n'existent que dans cette fenêtre. « Enregistrer sous… » les garde dans un autre fichier.",
+                    &[("e", &self.files[i].error.clone().unwrap_or_default())],
+                )
+            } else {
+                tr("Quelle version garder ? « Enregistrer sous… » garde les deux : votre version va dans un nouveau fichier.").to_string()
+            };
+            ui.label(egui::RichText::new(title).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(tr("Quelle version garder ? « Enregistrer sous… » garde les deux : votre version va dans un nouveau fichier.")).color(t.muted));
+            ui.label(egui::RichText::new(what).color(t.muted));
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.button(tr("Garder ma version")).clicked() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(if failed { tr("Réessayer") } else { tr("Garder ma version") }).clicked() {
                     choice = Some(Choice::Mine);
-                }
-                if ui.button(tr("Garder la leur")).clicked() {
-                    choice = Some(Choice::Theirs);
                 }
                 if ui.button(tr("Enregistrer sous…")).clicked() {
                     choice = Some(Choice::SaveAs);
                 }
-                if ui.button(tr("Annuler")).clicked() {
+                if ui.button(if failed { tr("Abandonner mes changements") } else { tr("Garder la leur") }).clicked() {
+                    choice = Some(Choice::Theirs);
+                }
+                if ui.button(tr("Annuler")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     choice = Some(Choice::Cancel);
                 }
             });
@@ -370,12 +514,14 @@ impl GrassApp {
             Choice::Mine => match self.files[i].save() {
                 Ok(()) => true,
                 Err(e) => {
-                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                    // the question comes back with the new reason
+                    self.files[i].error = Some(e);
+                    self.conflict_prompt = Some(ConflictPrompt { failed: true, ..prompt });
                     false
                 }
             },
             Choice::Theirs => {
-                self.files[i].reload();
+                self.files[i].discard();
                 true
             }
             Choice::SaveAs if self.screenshot.is_none() && crate::portal::available() => {
@@ -389,10 +535,10 @@ impl GrassApp {
                 self.save_as_panel = Some((prompt, rx));
                 false
             }
-            Choice::SaveAs => match self.files[i].save_copy() {
+            Choice::SaveAs => match self.save_file_copy(i) {
                 Ok(p) => {
                     self.notify(ctx, trf("Votre version est enregistrée dans {0}", &[("0", &p.display())]));
-                    self.files[i].reload();
+                    self.files[i].discard();
                     true
                 }
                 Err(e) => {
@@ -424,7 +570,7 @@ impl GrassApp {
                     .map(|_| p[0].clone())
                     .map_err(|e| e.to_string())
             }
-            crate::portal::Answer::Unavailable => self.files[i].save_copy(),
+            crate::portal::Answer::Unavailable => self.save_file_copy(i),
             // cancelled: the question comes back
             _ => {
                 self.conflict_prompt = Some(prompt);
@@ -434,7 +580,7 @@ impl GrassApp {
         match saved {
             Ok(p) => {
                 self.notify(ctx, trf("Votre version est enregistrée dans {0}", &[("0", &p.display())]));
-                self.files[i].reload();
+                self.files[i].discard();
                 self.after_conflict(ctx, i, prompt.then);
             }
             Err(e) => {
@@ -447,31 +593,40 @@ impl GrassApp {
     fn after_conflict(&mut self, ctx: &egui::Context, i: usize, then: AfterConflict) {
         match then {
             AfterConflict::Stay => {}
-            AfterConflict::Close => self.close_file(ctx, i),
+            AfterConflict::Close => self.close_file(i),
             AfterConflict::Quit => {
-                if let Some(next) = self.files.iter_mut().position(|f| f.in_conflict()) {
-                    self.active_file = Some(next);
-                    self.conflict_prompt =
-                        Some(ConflictPrompt { uid: self.files[next].uid, then: AfterConflict::Quit });
-                } else {
-                    self.quit_confirmed = true;
+                if !self.next_unsettled() {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
         }
     }
 
+    /// Keep this window's version of a file in a new one: next to it, or with the exports
+    /// when that folder cannot be written.
+    fn save_file_copy(&self, i: usize) -> Result<PathBuf, String> {
+        let f = &self.files[i];
+        f.save_copy().or_else(|e| {
+            let dir = Self::export_dir();
+            std::fs::create_dir_all(&dir).map_err(|_| e.clone())?;
+            f.save_copy_in(&dir).map_err(|_| e)
+        })
+    }
+
     /// Last chance when the app ends without a chance to ask (logout, a signal):
     /// edits in conflict are kept in a copy next to the file, never written over it.
     pub(super) fn save_files_on_exit(&mut self) {
         for f in &mut self.files {
-            if !f.dirty() || f.read_only {
+            if !f.dirty() {
                 continue;
             }
-            if f.in_conflict() {
-                let _ = f.save_copy();
-            } else {
-                let _ = f.save();
+            if !f.in_conflict() && f.save().is_ok() {
+                continue;
+            }
+            if f.save_copy().is_err() {
+                let dir = Library::data_dir().join("recovered");
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = f.save_copy_in(&dir);
             }
         }
     }
@@ -482,14 +637,18 @@ impl GrassApp {
         let mut errors = Vec::new();
         for f in &mut self.files {
             f.check_disk(now_t);
-            if f.dirty() && !f.conflict && !f.read_only && now_t - f.last_edit > 1.0 {
+            if f.dirty() && !f.conflict && !f.read_only && now_t - f.last_edit > 1.0 && now_t >= f.retry_at {
                 // changed on disk since the last check: never write over it unasked
                 if f.in_conflict() {
                     continue;
                 }
                 if let Err(e) = f.save() {
-                    f.error = Some(e.clone());
-                    errors.push(e);
+                    // (said once; the banner stays while it is tried again)
+                    if f.error.as_ref() != Some(&e) {
+                        errors.push(e.clone());
+                    }
+                    f.error = Some(e);
+                    f.retry_at = now_t + 10.0;
                 }
             }
         }
@@ -515,7 +674,8 @@ impl GrassApp {
                 if let Some(p) = picture {
                     if let Ok(a) = attach::store(id, &p) {
                         let nl = if line.ends_with('\n') { "\n" } else { "" };
-                        out.push_str(&format!("![]({}){nl}", a.name));
+                        out.push_str(&crate::model::image_line(&a.name));
+                        out.push_str(nl);
                         if let Some(n) = self.lib.get_mut(id) {
                             n.attachments.push(a);
                         }
@@ -548,7 +708,9 @@ impl GrassApp {
             let item = InboxItem { text, base_dir: dir };
             let path = inbox_dir().join(format!("{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S%3f")));
             let ok = std::fs::create_dir_all(inbox_dir()).is_ok()
-                && serde_json::to_string(&item).ok().map(|s| std::fs::write(&path, s).is_ok()).unwrap_or(false);
+                && serde_json::to_vec(&item)
+                    .ok()
+                    .is_some_and(|s| crate::safefs::write_atomic(&path, &s, 0o600).is_ok());
             let msg = if ok {
                 trf("« {name} » envoyé à vos notes dans l'autre fenêtre", &[("name", &name)])
             } else {
@@ -568,24 +730,55 @@ impl GrassApp {
             return;
         }
         self.last_inbox_check = t;
+        // an item only goes away once the note made from it is saved
+        if !self.inbox_taken.is_empty() {
+            if self.dirty {
+                self.save_now();
+            }
+            if self.dirty {
+                return;
+            }
+            for p in std::mem::take(&mut self.inbox_taken) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
         let Ok(rd) = std::fs::read_dir(inbox_dir()) else { return };
         let mut added = 0;
+        let mut unreadable = 0;
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().and_then(|x| x.to_str()) != Some("json") {
                 continue;
             }
-            if let Some(item) =
-                std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str::<InboxItem>(&s).ok())
-            {
-                if self.add_text_to_library(ctx, &item.text, &item.base_dir).is_some() {
-                    added += 1;
+            let item = crate::safefs::read_regular(&p, crate::safefs::Links::Refuse, 4 * MAX_OPEN_BYTES)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<InboxItem>(&b).ok());
+            match item {
+                Some(item) => {
+                    if self.add_text_to_library(ctx, &item.text, &item.base_dir).is_some() {
+                        added += 1;
+                    }
+                    self.inbox_taken.push(p);
+                }
+                None => {
+                    // kept under another name, so it is neither lost nor read again and again
+                    let _ = std::fs::rename(&p, p.with_extension("json.unreadable"));
+                    unreadable += 1;
                 }
             }
-            let _ = std::fs::remove_file(&p);
         }
         if added > 0 {
+            self.save_now();
             self.notify(ctx, trf("{n} fichier(s) ajouté(s) à vos notes", &[("n", &added)]));
+        }
+        if unreadable > 0 {
+            self.notify(
+                ctx,
+                trf(
+                    "Un fichier envoyé à vos notes est illisible. Il est gardé dans {0}",
+                    &[("0", &inbox_dir().display())],
+                ),
+            );
         }
     }
 
@@ -610,6 +803,11 @@ impl GrassApp {
 
     /// Insert pictures dropped on an open file: copied next to it, referenced relatively.
     pub(super) fn add_pictures_to_file(&mut self, ctx: &egui::Context, i: usize, pics: Vec<PathBuf>) {
+        // a picture added to a file that cannot be saved would be lost with it
+        if self.files[i].read_only || self.files[i].error.is_some() {
+            self.notify(ctx, tr("Ce fichier ne peut pas être modifié : l'image n'a pas été ajoutée."));
+            return;
+        }
         let dir = self.files[i].dir();
         for p in pics {
             let target = if p.parent() == Some(dir.as_path()) {
@@ -628,7 +826,8 @@ impl GrassApp {
                 }
                 dst
             };
-            let rel = target.file_name().map(|n| n.to_string_lossy().replace(' ', "%20")).unwrap_or_default();
+            let rel =
+                target.file_name().map(|n| crate::inline::percent_encode(&n.to_string_lossy())).unwrap_or_default();
             let f = &mut self.files[i];
             if !f.text.ends_with('\n') && !f.text.is_empty() {
                 f.text.push('\n');
@@ -647,22 +846,24 @@ impl GrassApp {
             return;
         };
         // keyboard: save, close, reading/editing
+        let covered = self.modal_open();
         let (save_now, close_now) = ctx.input_mut(|inp| {
+            if covered {
+                return (false, false);
+            }
             (
                 inp.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::S)),
                 inp.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::W)),
             )
         });
-        if save_now && self.files[i].in_conflict() {
-            self.conflict_prompt = Some(ConflictPrompt { uid: self.files[i].uid, then: AfterConflict::Stay });
-        } else if save_now {
-            match self.files[i].save() {
-                Ok(()) => self.notify(&ctx, tr("Fichier enregistré")),
-                Err(e) => self.notify(&ctx, trf("Fichier non enregistré : {e}", &[("e", &e)])),
+        if save_now {
+            match self.unsettled(i, AfterConflict::Stay) {
+                Some(p) => self.conflict_prompt = Some(p),
+                None => self.notify(&ctx, tr("Fichier enregistré")),
             }
         }
         if close_now {
-            self.close_file(&ctx, i);
+            self.close_file(i);
             return;
         }
 
@@ -782,7 +983,7 @@ impl GrassApp {
             self.files[i].cache = None;
         }
         if let Some(k) = close_tab {
-            self.close_file(&ctx, k);
+            self.close_file(k);
             return;
         }
         if action_add {
@@ -808,7 +1009,8 @@ impl GrassApp {
         // banners
         let (conflict, mut err, read_only) = {
             let f = &self.files[i];
-            (f.conflict, f.error.clone(), f.read_only)
+            let gone = f.missing.then(|| tr("Le fichier a été déplacé ou supprimé.").to_string());
+            (f.conflict, gone.or_else(|| f.error.clone()), f.read_only)
         };
         if err.is_none() && self.files[i].plain {
             err = Some(tr("Ce fichier est trop volumineux pour être modifié ici : il s'ouvre en lecture seule, sans mise en forme.").to_string());
@@ -828,7 +1030,9 @@ impl GrassApp {
                                 self.files[i].reload();
                             }
                             if ui.button(tr("Garder ma version")).clicked() {
-                                let _ = self.files[i].save();
+                                if let Err(e) = self.files[i].save() {
+                                    self.files[i].error = Some(e);
+                                }
                             }
                         } else if let Some(e) = &err {
                             ui.label(egui::RichText::new(e).color(t.text));
@@ -955,7 +1159,6 @@ impl GrassApp {
                         text: &f.text,
                         galley: &galley,
                         gpos: out.galley_pos,
-                        clip: out.text_clip_rect,
                         resp: &resp,
                         width: w,
                         font_size: settings.font_size,
@@ -1045,7 +1248,7 @@ fn link_action(base: &Path, target: &str) -> LinkAction {
         }
     }
     // anything else (absolute, "..", another type) is named to the user before it opens
-    let decoded = path_part.replace("%20", " ");
+    let decoded = crate::inline::percent_decode(path_part);
     let p = if Path::new(&decoded).is_absolute() { PathBuf::from(&decoded) } else { base.join(&decoded) };
     if p.exists() {
         LinkAction::Ask(OpenRequest::File(p))
@@ -1056,48 +1259,12 @@ fn link_action(base: &Path, target: &str) -> LinkAction {
 
 /// The target of a Markdown link `[text](target)`, `<url>`, bare URL or `[[name]]` under the byte offset.
 fn link_target(text: &str, byte: usize) -> Option<String> {
-    let byte = byte.min(text.len());
-    let ls = text[..byte].rfind('\n').map(|x| x + 1).unwrap_or(0);
-    let le = text[ls..].find('\n').map(|x| ls + x).unwrap_or(text.len());
-    let line = &text[ls..le];
-    let off = byte - ls;
-    // [text](target)
-    let mut start = 0;
-    while let Some(s) = line[start..].find('[') {
-        let s = start + s;
-        if let Some(mid) = line[s..].find("](") {
-            let mid = s + mid;
-            if let Some(e) = line[mid + 2..].find(')') {
-                let e = mid + 2 + e;
-                if off >= s && off <= e {
-                    let t = line[mid + 2..e].trim();
-                    let t = t.split(" \"").next().unwrap_or(t).trim_matches(['<', '>']);
-                    return Some(t.to_string());
-                }
-                start = e + 1;
-                continue;
-            }
-        }
-        start = s + 1;
-    }
-    // [[name]] -> name.md next to the file
-    if let Some(s) = line.find("[[") {
-        if let Some(e) = line[s..].find("]]") {
-            if off >= s && off <= s + e + 2 {
-                return Some(format!("{}.md", line[s + 2..s + e].trim()));
-            }
-        }
-    }
-    // bare urls
-    for scheme in ["https://", "http://"] {
-        if let Some(s) = line.find(scheme) {
-            let e = line[s..].find(|c: char| c.is_whitespace() || c == ')').map(|x| s + x).unwrap_or(line.len());
-            if off >= s && off <= e {
-                return Some(line[s..e].to_string());
-            }
-        }
-    }
-    None
+    let link = crate::inline::link_at(text, byte)?;
+    Some(match link.kind {
+        // [[name]] -> name.md next to the file
+        crate::inline::LinkKind::Wiki => format!("{}.md", link.target),
+        _ => link.target,
+    })
 }
 
 #[cfg(test)]
@@ -1128,6 +1295,31 @@ mod tests {
         assert_eq!(link_target(text, 8).as_deref(), Some("Autre%20page.md"));
         assert_eq!(link_target("lien https://example.org fin", 10).as_deref(), Some("https://example.org"));
         assert_eq!(link_target("voir [[Notes]]", 9).as_deref(), Some("Notes.md"));
+        // accents written as the web does, and a file that went away and came back
+        std::fs::write(dir.join("café.md"), "x").unwrap();
+        assert_eq!(
+            link_action(&dir, "caf%C3%A9.md"),
+            LinkAction::OpenHere(dir.canonicalize().unwrap().join("café.md"))
+        );
+        std::fs::rename(&p, dir.join("ailleurs")).unwrap();
+        f.check_disk(10.0);
+        assert!(f.missing);
+        std::fs::rename(dir.join("ailleurs"), &p).unwrap();
+        f.check_disk(20.0);
+        assert!(!f.missing && f.error.is_none());
+    }
+
+    #[test]
+    fn mixed_line_endings_stay_as_they_were() {
+        let (e, text) = Endings::read("a\r\nb\nc\r\nd");
+        assert_eq!(text, "a\nb\nc\nd");
+        assert_eq!(e.write(&text), "a\r\nb\nc\r\nd");
+        // only the changed line takes the most common ending
+        assert_eq!(e.write("a\nb\nneuf\nc\nd"), "a\r\nb\nneuf\r\nc\r\nd");
+        assert_eq!(e.write("b\nc\nd"), "b\nc\r\nd");
+        assert_eq!(e.write(""), "");
+        assert_eq!(Endings::read("a\nb\n").0, Endings::Unix);
+        assert_eq!(Endings::read("a\r\nb\r\n").0.write("x\ny\n"), "x\r\ny\r\n");
     }
 
     #[cfg(unix)]
