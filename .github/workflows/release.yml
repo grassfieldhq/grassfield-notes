@@ -5,8 +5,11 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# (read only: the jobs that build cannot write to the repository; only the one that
+# publishes may, see release. Every action is named by its commit: a tag moved elsewhere
+# changes nothing here.)
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -16,12 +19,14 @@ jobs:
     name: Linux (x86_64)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libgl1-mesa-dev libwayland-dev libx11-dev
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked
       - name: Package
         run: |
@@ -30,7 +35,7 @@ jobs:
           cp target/release/grassfield-notes README.md LICENSE CHANGELOG.md packaging/grassfield-notes.desktop "$name/"
           target/release/grassfield-notes --write-icon "$name/grassfield-notes.png"
           tar czf "$name.tar.gz" "$name"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: linux
           path: grassfield-notes-*.tar.gz
@@ -39,9 +44,11 @@ jobs:
     name: Windows (x86_64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release --locked
       - name: Package
         shell: bash
@@ -50,7 +57,7 @@ jobs:
           mkdir "$name"
           cp target/release/grassfield-notes.exe README.md LICENSE CHANGELOG.md "$name/"
           7z a "$name.zip" "$name" > /dev/null
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows
           path: grassfield-notes-*.zip
@@ -59,11 +66,12 @@ jobs:
     name: macOS (universal .app)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
+          toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build for Apple Silicon and Intel
         run: |
           cargo build --release --locked --target aarch64-apple-darwin
@@ -103,7 +111,7 @@ jobs:
           # ad-hoc signature so Apple Silicon Macs accept the binary (not notarised)
           codesign --force --deep --sign - "$app"
           ditto -c -k --keepParent "$app" "grassfield-notes-${GITHUB_REF_NAME}-macos-universal.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: macos
           path: grassfield-notes-*.zip
@@ -113,14 +121,27 @@ jobs:
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+      # signed statements of where the programs were built (see "Sign the programs")
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
+      # Each archive gets a signed statement that it was built by this workflow from this
+      # commit (Sigstore, no key to keep). Anyone checks one with:
+      # gh attestation verify <file> --repo grassfieldhq/grassfield-notes
+      - name: Sign the programs
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          draft: true
-          generate_release_notes: true
-          files: |
-            grassfield-notes-*.tar.gz
-            grassfield-notes-*.zip
+          subject-path: "dist/*"
+      - name: Draft
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes --verify-tag --title "$GITHUB_REF_NAME" dist/*
