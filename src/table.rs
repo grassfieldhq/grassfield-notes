@@ -75,6 +75,20 @@ pub fn cells(line: &str) -> Option<Vec<Range<usize>>> {
     Some(bars.windows(2).map(cell).collect())
 }
 
+/// The words of a line between bars, for a note's preview: "" for the line under a head,
+/// None for a line that does not start with a bar.
+pub fn words(line: &str) -> Option<String> {
+    if !line.trim_start().starts_with('|') {
+        return None;
+    }
+    if rule(line).is_some() {
+        return Some(String::new());
+    }
+    let words: Vec<String> =
+        cells(line)?.into_iter().map(|c| Table::words(&line[c])).filter(|w| !w.is_empty()).collect();
+    Some(words.join(" · "))
+}
+
 /// A line cut for drawing: each bar, and each cell with the space around it, in order.
 pub struct Cut {
     pub bars: Vec<Range<usize>>,
@@ -314,6 +328,13 @@ mod tests {
         for no in ["| a | b |\n| c | d |", "a\n---", "| a | b |\n|---|", "|a|b|\n|--x|--|", "a | b"] {
             assert_eq!(read(no), None, "{no}");
         }
+    }
+
+    #[test]
+    fn a_preview_has_the_words_and_not_the_bars() {
+        assert_eq!(words("| Loyer **cher** | 250 |").as_deref(), Some("Loyer cher · 250"));
+        assert_eq!((words("|---|--:|").as_deref(), words("| | |").as_deref()), (Some(""), Some("")));
+        assert_eq!((words("a | b"), words("texte")), (None, None));
     }
 
     #[test]

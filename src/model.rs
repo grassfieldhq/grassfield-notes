@@ -94,7 +94,11 @@ impl Note {
         }
         let mut out = String::new();
         for l in lines {
-            let p = strip_markdown_line(l);
+            // (a table's line: its words, not its bars)
+            let p = match crate::table::words(l) {
+                Some(words) => words,
+                None => strip_markdown_line(l),
+            };
             if p.is_empty() {
                 continue;
             }
@@ -148,7 +152,7 @@ pub fn strip_markdown_line(line: &str) -> String {
     let mut t = line.trim();
     // headings
     let hashes = t.chars().take_while(|c| *c == '#').count();
-    if hashes > 0 && hashes <= 6 && t[hashes..].starts_with(' ') {
+    if hashes > 0 && hashes <= 6 && (t[hashes..].starts_with(' ') || t.len() == hashes) {
         t = t[hashes..].trim_start();
     }
     for p in ["- [ ] ", "- [x] ", "- [X] ", "* [ ] ", "* [x] ", "> ", "- ", "* ", "+ "] {

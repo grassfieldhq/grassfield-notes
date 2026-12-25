@@ -127,20 +127,49 @@ pub(super) fn click_in_the_blank(
 /// Tab (Shift+Tab: back) while the caret `at` is in a table: the next cell, its content
 /// selected (see `table::tab`). The key is taken before the text field sees it. Gives the
 /// selection.
+///
+/// Typed fast, letters and Tab come in one frame: what is typed before Tab belongs to the
+/// cell being left, so Tab and what follows it wait for the next frame.
 pub(super) fn table_tab(ctx: &egui::Context, id: Id, text: &mut String, at: usize) -> Option<(usize, usize)> {
     if !ctx.memory(|m| m.has_focus(id)) {
         return None;
     }
-    let back = ctx.input(|i| {
-        i.events.iter().find_map(|e| match e {
-            egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers: m, .. } if !m.command && !m.alt => {
-                Some(m.shift)
-            }
-            _ => None,
-        })
+    let waiting = id.with("after-tab");
+    if let Some(mut first) = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Event>>(waiting)) {
+        ctx.input_mut(|i| {
+            first.append(&mut i.events);
+            i.events = first;
+        });
+    }
+    let is_tab = |e: &egui::Event| match e {
+        egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers: m, .. } => !m.command && !m.alt,
+        _ => false,
+    };
+    let edits = |e: &egui::Event| {
+        matches!(
+            e,
+            egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) | egui::Event::Key { pressed: true, .. }
+        )
+    };
+    let wait = |from: usize| {
+        let rest = ctx.input_mut(|i| i.events.split_off(from));
+        ctx.data_mut(|d| d.insert_temp(waiting, rest));
+        ctx.request_repaint();
+    };
+    let (place, back, late) = ctx.input(|i| {
+        let place = i.events.iter().position(is_tab)?;
+        let back = matches!(&i.events[place], egui::Event::Key { modifiers: m, .. } if m.shift);
+        Some((place, back, i.events[..place].iter().any(edits)))
     })?;
     let edit = crate::table::tab(text, at, back)?;
-    ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: egui::Key::Tab, .. })));
+    if late {
+        wait(place);
+        return None;
+    }
+    ctx.input_mut(|i| i.events.remove(place));
+    if let Some(next) = ctx.input(|i| i.events.iter().position(is_tab)) {
+        wait(next);
+    }
     text.replace_range(edit.range, &edit.insert);
     let (a, b) = edit.select;
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
@@ -867,6 +896,14 @@ mod tests {
         frame(vec![press(Key::Tab, Modifiers::SHIFT)], &mut text);
         assert_eq!(selected(&text), "c");
         assert!(text.starts_with("| a   | b   |\n|-----|-----|\n| c   | d   |\nfin!"), "{text}");
+        // typed fast: letters, Tab, letters, Tab, in one frame — each word in its cell
+        let word = |w: &str| egui::Event::Text(w.into());
+        let tab = || press(Key::Tab, Modifiers::NONE);
+        frame(vec![word("Loyer"), tab(), word("250"), tab(), word("Eau")], &mut text);
+        for _ in 0..4 {
+            frame(vec![], &mut text);
+        }
+        assert!(text.contains("| Loyer | 250 |\n| Eau"), "{text}");
     }
 
     #[test]
