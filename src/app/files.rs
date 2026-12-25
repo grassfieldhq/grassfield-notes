@@ -939,7 +939,8 @@ impl GrassApp {
                     };
                     ui.fonts_mut(|fo| fo.layout_job(job))
                 };
-                let min_h = (view - 28.0 - 40.0).max(200.0);
+                // (what the margins and the spacing leave: a short note does not scroll)
+                let min_h = (view - 28.0 - 40.0 - 16.0).max(200.0);
                 let selection_before = textedit::saved_selection(ui.ctx(), editor_id);
                 let out = if reading {
                     // selectable but not editable

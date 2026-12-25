@@ -543,7 +543,8 @@ impl GrassApp {
                     };
                     ui.fonts_mut(|f| f.layout_job(job))
                 };
-                let min_h = (view - 28.0 - 40.0).max(200.0);
+                // (what the margins and the spacing leave: a short note does not scroll)
+                let min_h = (view - 28.0 - 40.0 - 16.0).max(200.0);
                 let out = if trashed {
                     // a note in the trash is read-only, but its text can still be selected and copied
                     let mut ro: &str = note.text.as_str();
