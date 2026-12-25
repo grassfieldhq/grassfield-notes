@@ -211,12 +211,13 @@ impl GrassApp {
                 };
                 let resp = ui.interact(area.expand(10.0), Id::unique("crop-area"), Sense::drag());
                 if resp.drag_started() {
-                    if let Some(pos) = resp.interact_pointer_pos() {
+                    // where the button went down: a quick hand is already far from the corner
+                    if let Some(pos) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
                         let r = to_screen(ed.crop);
                         let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
                         let kind = if let Some(i) = corners.iter().position(|c| c.distance(pos) < 14.0) {
                             Drag::Corner(i as u8)
-                        } else if r.contains(pos) {
+                        } else if r.contains(pos) && ed.crop != [0.0, 0.0, 1.0, 1.0] {
                             Drag::Move
                         } else {
                             Drag::New(to_norm(pos))
@@ -375,7 +376,7 @@ impl GrassApp {
             self.save_image_edit(ctx, ed);
             return;
         }
-        if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if close || escape(ctx) {
             if !ed.changed() {
                 return;
             }
@@ -417,7 +418,7 @@ impl GrassApp {
 /// the original. Returns its name (PNG and JPEG keep theirs, others become PNG) and size.
 fn write_edit(dir: &std::path::Path, ed: &ImageEditor) -> Result<(String, u32, u32), String> {
     use crate::safefs::{copy_regular, write_atomic, Links};
-    let io = |e: std::io::Error| e.to_string();
+    let io = |e: std::io::Error| crate::safefs::reason(&e);
     let (path, kept) = (dir.join(&ed.name), dir.join(original_name(&ed.name)));
     let strokes = crate::sketch::sidecar(&path);
     // back to the original as it was, byte for byte

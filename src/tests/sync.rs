@@ -230,6 +230,26 @@ fn pinning_here_and_writing_there_are_both_kept() {
 }
 
 #[test]
+fn pins_set_by_an_older_version_are_kept() {
+    let w = World::new("old-state");
+    let (mut a, mut b, ids) = two(&w, &["# Un", "# Deux"]);
+    // version 1.0.0 did not note when a note was pinned or put in the trash
+    a.lib.get_mut(ids[0]).unwrap().pinned = true;
+    b.lib.get_mut(ids[1]).unwrap().trashed = true;
+    a.sync();
+    b.sync();
+    a.sync();
+    for c in [&a, &b] {
+        assert!(c.lib.get(ids[0]).unwrap().pinned && c.lib.get(ids[1]).unwrap().trashed);
+    }
+    // from now on the last change wins
+    b.lib.get_mut(ids[0]).unwrap().set_state(|n| n.pinned = false);
+    b.sync();
+    a.sync();
+    assert!(!a.lib.get(ids[0]).unwrap().pinned);
+}
+
+#[test]
 fn erased_notes_go_through_the_trash() {
     let w = World::new("erased");
     let (mut a, mut b, ids) = two(&w, &["# Un", "# Deux", "# Trois", "# Quatre", "# Cinq"]);

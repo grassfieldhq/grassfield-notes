@@ -155,7 +155,7 @@ impl GrassApp {
         };
         let t = self.theme();
         let mut answer = None;
-        egui::Modal::new(Id::unique("confirm")).show(ctx, |ui| {
+        dialog(ctx, "confirm").show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.label(
                 egui::RichText::new(&q.title).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text),
@@ -170,7 +170,7 @@ impl GrassApp {
                     }
                 }
             });
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
+            if escape(ui.ctx()) {
                 answer = Some(Answer::Cancel);
             }
         });
@@ -234,8 +234,11 @@ impl GrassApp {
     /// What the user must know whatever is on screen.
     pub(super) fn banners(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
-        let frame =
-            || egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.6)).inner_margin(Margin::symmetric(16, 6));
+        let frame = || {
+            egui::Frame::new()
+                .fill(t.list_bg.blend(t.highlight_bg.gamma_multiply(0.6)))
+                .inner_margin(Margin::symmetric(16, 6))
+        };
         if self.other_instance {
             egui::Panel::top("readonly-banner").frame(frame()).show(ui, |ui| {
                 ui.label(egui::RichText::new(tr("Grassfield Notes est déjà ouvert dans une autre fenêtre : celle-ci affiche vos notes sans les modifier.")).color(t.text).size(12.5));

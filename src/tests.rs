@@ -155,6 +155,78 @@ fn text_is_read_from_images_and_pdfs() {
         let t = read(crate::export::Format::Jpg);
         assert!(t.contains("printemps") || t.contains("prairie"), "ocr text: {t}");
     }
+    if tools.ocr && tools.pdf {
+        // a scanned document: a PDF that only holds a picture of its page
+        let pics = dir.join("scan");
+        std::fs::create_dir_all(&pics).unwrap();
+        let text = "# Facture\n\nLa boulangerie du village";
+        crate::export::export_note_at(&note(text), crate::export::Format::Jpg, &pics.join("page.jpg"), &pics).unwrap();
+        let pdf = pics.join("scan.pdf");
+        crate::export::export_note_at(&note("![](page.jpg)"), crate::export::Format::Pdf, &pdf, &pics).unwrap();
+        match crate::attach::read_text(&pdf) {
+            crate::attach::Reading::Text(t) => assert!(t.contains("boulangerie"), "scan text: {t}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn note(text: &str) -> Note {
+    let mut lib = Library::default();
+    let id = lib.new_note(text.into());
+    lib.get(id).unwrap().clone()
+}
+
+/// Styles, links, lists, code and pictures arrive in the documents, which stay well formed
+/// whatever the text holds.
+#[test]
+fn documents_keep_what_the_note_shows() {
+    use crate::export::{self, Format};
+    let dir = std::env::temp_dir().join(format!("gf-documents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    image::RgbImage::from_pixel(40, 20, image::Rgb([200, 40, 40])).save(dir.join("ma photo.png")).unwrap();
+    let text = "# E=mc2\n\nDu **gras**, du *penché* et un [lien](https://ex.org/?a=1&b=2)\u{c}\u{1}\n1. un\n    - [x] fait\n\n```\nif a:\n    b\n```\n![](ma photo.png)\n";
+    let n = note(text);
+    let write = |f: Format| {
+        let p = export::export_note_at(&n, f, &dir.join(format!("n.{}", f.ext())), &dir).unwrap();
+        std::fs::read(p).unwrap()
+    };
+    let has = |bytes: &[u8], what: &str| {
+        assert!(bytes.windows(what.len()).any(|w| w == what.as_bytes()), "{what}");
+    };
+    let word = write(Format::Docx);
+    for what in
+        ["<w:b/>", "<w:i/>", "<w:hyperlink r:id=", "a=1&amp;b=2", "word/media/image1.png", "    b", "w:left=\"720\""]
+    {
+        has(&word, what);
+    }
+    let rtf = write(Format::Rtf);
+    for what in ["{\\b gras}", "HYPERLINK \"https://ex.org/?a=1&b=2\"", "\\pngblip", "\\li720"] {
+        has(&rtf, what);
+    }
+    let epub = write(Format::Epub);
+    for what in ["<strong>gras</strong>", "<ol><li value=\"1\">un<ul>", "OEBPS/images/img0.png"] {
+        has(&epub, what);
+    }
+    // characters that XML forbids would make the document unreadable
+    for bytes in [&word, &epub] {
+        assert!(!bytes.windows(2).any(|w| w == b"\x0c<" || w == b"\x01<"));
+    }
+    assert_eq!(
+        export::txt(text),
+        "E=mc2\n\nDu gras, du penché et un lien (https://ex.org/?a=1&b=2)\u{c}\u{1}\n1. un\n    [x] fait\n\nif a:\n    b\n[Image : ma photo.png]\n"
+    );
+    // a TextBundle has the pictures of a note that is only a file
+    let bundle = export::export_note_at(&n, Format::TextBundle, &dir.join("n.textbundle"), &dir).unwrap();
+    assert!(bundle.join("assets/ma photo.png").is_file());
+    let kept = std::fs::read_to_string(bundle.join("text.markdown")).unwrap();
+    let shown = kept.lines().find_map(image_ref).unwrap();
+    assert!(crate::safefs::confine(&bundle, shown).is_some(), "{shown}");
+    // it is replaced as a whole, and never replaces something else
+    export::export_note_at(&n, Format::TextBundle, &bundle, &dir).unwrap();
+    std::fs::create_dir_all(dir.join("a moi")).unwrap();
+    assert!(export::export_note_at(&n, Format::TextBundle, &dir.join("a moi"), &dir).is_err());
+    assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.')));
 }
 
 #[test]

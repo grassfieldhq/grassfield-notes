@@ -259,7 +259,7 @@ impl GrassApp {
             self.save_sketch(ctx, ed);
             return;
         }
-        if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if close || escape(ctx) {
             if !ed.changed() {
                 return;
             }

@@ -119,7 +119,7 @@ impl GrassApp {
         let mut apply = false;
         let t = self.theme();
         let clean = model::clean_tag(&new);
-        egui::Modal::new(Id::unique("rename-tag")).show(ctx, |ui| {
+        dialog(ctx, "rename-tag").show(ctx, |ui| {
             ui.set_max_width(420.0);
             ui.label(
                 egui::RichText::new(crate::i18n::tr("Renommer le tag"))
@@ -144,7 +144,7 @@ impl GrassApp {
             if clean.is_some() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 apply = true;
             }
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
+            if escape(ui.ctx()) {
                 close = true;
             }
             ui.horizontal(|ui| {
@@ -204,7 +204,7 @@ impl GrassApp {
             }
         };
         let mut go = None;
-        egui::Modal::new(Id::unique("confirm-open")).show(ctx, |ui| {
+        dialog(ctx, "confirm-open").show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.label(egui::RichText::new(title).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
             ui.add_space(6.0);
@@ -222,7 +222,7 @@ impl GrassApp {
                 if ui.button(crate::i18n::tr("Ouvrir")).clicked() {
                     go = Some(true);
                 }
-                if ui.button(crate::i18n::tr("Annuler")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(crate::i18n::tr("Annuler")).clicked() || escape(ui.ctx()) {
                     go = Some(false);
                 }
             });

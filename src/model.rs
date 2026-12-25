@@ -561,7 +561,7 @@ impl Library {
         let bytes = match std::fs::read(&p) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
-            Err(e) => return Loaded::Unreadable(e.to_string()),
+            Err(e) => return Loaded::Unreadable(crate::safefs::reason(&e)),
         };
         let text = match String::from_utf8(bytes) {
             Ok(t) => t,

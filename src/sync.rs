@@ -303,7 +303,8 @@ fn git_command(dir: &Path, args: &[&str], auth: &Auth) -> std::process::Command 
     c.env_remove(OLD_TOKEN_ENV).env_remove(TOKEN_FILE_ENV);
     // this copy and no other: without it, a damaged copy would send git looking for a
     // repository in the folders above, and the sync would then reset somebody else's work
-    c.env("GIT_DIR", dir.join(".git")).env("GIT_WORK_TREE", dir);
+    // (git is started in it, and the path of the notes may be relative)
+    c.env("GIT_DIR", ".git").env("GIT_WORK_TREE", ".");
     for v in [
         "GIT_INDEX_FILE",
         "GIT_COMMON_DIR",
@@ -677,9 +678,20 @@ pub(crate) fn merge(inp: &Input, remote: &Remote, file: &dyn Fn(Side, u64, &str)
         };
         // pinned, archived, in the trash: the last change wins, whatever happened to the text;
         // with the same date on both sides, the repository does, so that all computers agree
+        let both;
         let state = match r.state_modified.cmp(&l.state_modified) {
             std::cmp::Ordering::Greater => r,
             std::cmp::Ordering::Less => l,
+            // changed by a version that did not write the date down: what was set anywhere is kept
+            std::cmp::Ordering::Equal if r.state_modified == 0 && r.modified == l.modified => {
+                both = Note {
+                    pinned: l.pinned || r.pinned,
+                    archived: l.archived || r.archived,
+                    trashed: l.trashed || r.trashed,
+                    ..Note::clone(r)
+                };
+                &both
+            }
             std::cmp::Ordering::Equal if theirs || r.modified == l.modified => r,
             std::cmp::Ordering::Equal => l,
         };

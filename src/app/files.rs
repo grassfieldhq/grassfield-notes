@@ -140,7 +140,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
     crate::safefs::save_document(path, bytes, &Library::data_dir().join("backups"))
         .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| crate::safefs::reason(&e))
 }
 
 pub(super) fn is_markdown(p: &Path) -> bool {
@@ -255,7 +255,7 @@ impl OpenFile {
             match crate::safefs::write_new(&dir.join(&name), self.disk_text().as_bytes(), 0o644) {
                 Ok(()) => return Ok(dir.join(name)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => last = e.to_string(),
+                Err(e) => last = crate::safefs::reason(&e),
             }
         }
         Err(last)
@@ -276,7 +276,14 @@ impl OpenFile {
         if self.read_only {
             return Err(tr("Ce fichier est en lecture seule.").to_string());
         }
-        write_file(&self.path, self.disk_text().as_bytes())?;
+        if let Err(e) = write_file(&self.path, self.disk_text().as_bytes()) {
+            // a save that failed half way puts the old text back, with a new date: that is
+            // not a change made by another program
+            if read_text(&self.path).is_ok_and(|t| t == self.endings.write(&self.saved)) {
+                self.disk_mtime = mtime(&self.path);
+            }
+            return Err(e);
+        }
         self.saved = self.text.clone();
         self.endings = Endings::read(&self.disk_text()).0;
         self.disk_mtime = mtime(&self.path);
@@ -473,7 +480,7 @@ impl GrassApp {
             Cancel,
         }
         let mut choice = None;
-        egui::Modal::new(Id::unique("file-conflict")).show(ctx, |ui| {
+        dialog(ctx, "file-conflict").show(ctx, |ui| {
             ui.set_max_width(480.0);
             let failed = prompt.failed;
             let title = if failed {
@@ -503,7 +510,7 @@ impl GrassApp {
                 if ui.button(if failed { tr("Abandonner mes changements") } else { tr("Garder la leur") }).clicked() {
                     choice = Some(Choice::Theirs);
                 }
-                if ui.button(tr("Annuler")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(tr("Annuler")).clicked() || escape(ui.ctx()) {
                     choice = Some(Choice::Cancel);
                 }
             });
@@ -568,7 +575,7 @@ impl GrassApp {
                 let text = self.files[i].disk_text();
                 crate::safefs::write_atomic(&p[0], text.as_bytes(), 0o644)
                     .map(|_| p[0].clone())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| crate::safefs::reason(&e))
             }
             crate::portal::Answer::Unavailable => self.save_file_copy(i),
             // cancelled: the question comes back
@@ -932,13 +939,15 @@ impl GrassApp {
                 ui.add_space(4.0);
                 let (path_s, dir, ro, dirty) = {
                     let f = &self.files[i];
-                    (f.path.display().to_string(), f.dir(), f.read_only, f.dirty())
+                    (f.path.display().to_string(), f.dir(), f.read_only, f.dirty().then_some(f.error.is_some()))
                 };
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(path_s).size(12.0).color(t.muted));
                     let status = if ro {
                         tr("Lecture seule")
-                    } else if dirty {
+                    } else if dirty == Some(true) {
+                        tr("Non enregistré")
+                    } else if dirty.is_some() {
                         tr("Enregistrement…")
                     } else {
                         tr("Enregistré")

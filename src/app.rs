@@ -206,6 +206,17 @@ pub struct GrassApp {
     started: std::time::Instant,
 }
 
+/// Escape was pressed. It closes one thing: whatever is under it does not see the key.
+fn escape(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+}
+
+/// A question or a small form over the window.
+fn dialog(ctx: &egui::Context, name: &'static str) -> egui::Modal {
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(Margin::same(18));
+    egui::Modal::new(Id::unique(name)).frame(frame)
+}
+
 impl GrassApp {
     pub fn new(_ctx: &egui::Context, screenshot: Option<PathBuf>, open: Vec<PathBuf>) -> Self {
         // Screenshots use the built-in sample notes and never touch the saved library.
@@ -440,7 +451,7 @@ impl GrassApp {
             }
             Err(e) => {
                 self.dirty = true;
-                self.save_error = Some(e.to_string());
+                self.save_error = Some(crate::safefs::reason(&e));
             }
         }
     }
@@ -955,7 +966,7 @@ impl GrassApp {
                 Ok(_) => count += 1,
                 Err(e) => {
                     failed.push(format!("« {} »", n.title()));
-                    last_err = e.to_string();
+                    last_err = crate::safefs::reason(&e);
                 }
             }
         }

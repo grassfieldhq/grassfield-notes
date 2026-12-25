@@ -80,6 +80,23 @@ pub fn confine(base: &Path, written: &str) -> Option<PathBuf> {
     found
 }
 
+/// Why something could not be read or written, in the user's language for what happens in
+/// practice (the system's own words are in English, with a number).
+pub fn reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    if e.get_ref().is_some() {
+        return e.to_string(); // words of the app itself, which say more
+    }
+    let s = match e.kind() {
+        PermissionDenied => "accès refusé par le système",
+        NotFound => "le fichier ou le dossier n'existe plus",
+        StorageFull | QuotaExceeded => "le disque est plein",
+        ReadOnlyFilesystem => "ce disque est en lecture seule",
+        _ => return e.to_string(),
+    };
+    crate::i18n::tr(s).to_string()
+}
+
 /// True when `path` is a real folder (not a link to one).
 pub fn is_real_dir(path: &Path) -> bool {
     std::fs::symlink_metadata(path).map(|m| m.is_dir()).unwrap_or(false)
@@ -362,25 +379,38 @@ fn write_in_place(path: &Path, meta: &std::fs::Metadata, bytes: &[u8], backups: 
     // first of all, may it be written at all? (opening changes nothing; no backup is left
     // behind by a save that cannot even start)
     let mut f = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    let now = f.metadata()?;
+    // still the same regular file that was checked
+    if !now.is_file() || now.ino() != meta.ino() || now.dev() != meta.dev() {
+        return Err(invalid("the file changed while saving"));
+    }
     let backup = backups.join(format!("{name}.{}-{seq}.bak", std::process::id()));
     let old = read_regular(path, Links::Refuse, 1 << 30)?;
-    write_new(&backup, &old, 0o600)?;
-    let done = (|| -> std::io::Result<()> {
-        let now = f.metadata()?;
-        // still the same regular file that was checked
-        if !now.is_file() || now.ino() != meta.ino() || now.dev() != meta.dev() {
-            return Err(invalid("the file changed while saving"));
+    if let Err(e) = write_new(&backup, &old, 0o600) {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            let _ = std::fs::remove_file(&backup);
         }
+        return Err(e);
+    }
+    let mut put = |bytes: &[u8]| -> std::io::Result<()> {
         f.seek(std::io::SeekFrom::Start(0))?;
         f.write_all(bytes)?;
         f.set_len(bytes.len() as u64)?;
         f.sync_all()
-    })();
-    match done {
+    };
+    match put(bytes) {
         Ok(()) => {
             let _ = std::fs::remove_file(&backup);
             Ok(Saved::InPlace)
         }
-        Err(e) => Err(std::io::Error::new(e.kind(), format!("{e} (old content kept in {})", backup.display()))),
+        // a full disk, most often: the old text fits where it was, so put it back
+        Err(e) if put(&old).is_ok() => {
+            let _ = std::fs::remove_file(&backup);
+            Err(e)
+        }
+        Err(e) => {
+            let kept = crate::i18n::trf("l'ancien contenu est gardé dans {path}", &[("path", &backup.display())]);
+            Err(std::io::Error::new(e.kind(), format!("{} ; {kept}", reason(&e))))
+        }
     }
 }
