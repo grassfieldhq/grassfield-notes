@@ -596,10 +596,7 @@ impl GrassApp {
                     if self.filter == Filter::Trash {
                         self.selected = None;
                     }
-                    self.notify(
-                        ctx,
-                        crate::i18n::trf("{n} note(s) supprimée(s)", &[("n", &n as &dyn std::fmt::Display)]),
-                    );
+                    self.notify(ctx, crate::i18n::trn(n, "{n} note supprimée", "{n} notes supprimées", &[]));
                     self.mark_dirty(ctx);
                 }
                 Action::ToggleTagExpanded(t) => {
@@ -818,13 +815,11 @@ impl GrassApp {
             }
             _ => self.notify(
                 ctx,
-                crate::i18n::trf(
-                    "{count} note(s) exportée(s) en {0} dans {1}",
-                    &[
-                        ("0", &format.ext().to_uppercase() as &dyn std::fmt::Display),
-                        ("1", &dir.display() as &dyn std::fmt::Display),
-                        ("count", &count as &dyn std::fmt::Display),
-                    ],
+                crate::i18n::trn(
+                    count,
+                    "{n} note exportée en {0} dans {1}",
+                    "{n} notes exportées en {0} dans {1}",
+                    &[("0", &format.ext().to_uppercase()), ("1", &dir.display())],
                 ),
             ),
         }
@@ -858,7 +853,7 @@ impl GrassApp {
             let target = match (purpose, self.selected.and_then(|id| self.lib.get(id)).filter(|n| !n.trashed)) {
                 (Purpose::Attach, Some(n)) => n.id,
                 _ => {
-                    let date = chrono::Local::now().format("%d/%m/%Y %H:%M");
+                    let date = format_full_date(now());
                     self.lib.new_note(crate::i18n::trf(
                         "# Document numérisé du {date}\n\n#documents\n",
                         &[("date", &date as &dyn std::fmt::Display)],
@@ -899,17 +894,16 @@ impl GrassApp {
             }
             self.mark_dirty(ctx);
             let tools = attach::tools();
+            let notes = || crate::i18n::trn(notes_made, "{n} note importée", "{n} notes importées", &[]);
+            let docs = || crate::i18n::trn(attached, "{n} document ajouté", "{n} documents ajoutés", &[]);
             let mut msg = match (notes_made, attached) {
-                (n, 0) => crate::i18n::trf("{n} note(s) importée(s)", &[("n", &n as &dyn std::fmt::Display)]),
-                (0, a) => crate::i18n::trf("{a} document(s) ajouté(s)", &[("a", &a as &dyn std::fmt::Display)]),
-                (n, a) => crate::i18n::trf(
-                    "{n} note(s) importée(s), {a} document(s) ajouté(s)",
-                    &[("n", &n as &dyn std::fmt::Display), ("a", &a as &dyn std::fmt::Display)],
-                ),
+                (_, 0) => notes(),
+                (0, _) => docs(),
+                _ => format!("{}, {}", notes(), docs()),
             };
             if attached > 0 {
                 if tools.ocr || tools.pdf {
-                    msg.push_str(" — lecture du texte en cours");
+                    msg.push_str(crate::i18n::tr(" — lecture du texte en cours"));
                 } else {
                     msg.push_str(crate::i18n::tr(" — installez tesseract et pdftotext pour chercher dans leur texte"));
                 }

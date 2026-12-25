@@ -127,7 +127,26 @@ pub fn tr_in(l: Lang, fr: &'static str) -> &'static str {
             _ => fr,
         }
     };
-    for_platform(s)
+    for_platform(for_desktop(s))
+}
+
+/// In a Grassfield session the store of passwords has the name the system gives it.
+fn for_desktop(s: &'static str) -> &'static str {
+    if !crate::system::grassfield() {
+        return s;
+    }
+    const NAMES: [(&str, &str); 3] =
+        [("Coffre du système", "Coffre"), ("the system keyring", "your Vault"), ("System keyring", "Vault")];
+    if !NAMES.iter().any(|(from, _)| s.contains(from)) {
+        return s;
+    }
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut map = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    // (a few fixed texts: each is made once and kept)
+    map.entry(s).or_insert_with(|| {
+        let named = NAMES.iter().fold(s.to_string(), |s, (from, to)| s.replace(from, to));
+        Box::leak(named.into_boxed_str())
+    })
 }
 
 /// Shortcut names follow the system: "Ctrl+B" becomes "⌘B" on macOS.

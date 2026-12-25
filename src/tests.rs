@@ -37,6 +37,7 @@ fn layout_covers_every_byte() {
         font: EditorFont::Sans,
         dim_markup: true,
         spacing: 1.0,
+        letter: 8.0,
     };
     for text in [
         "",
@@ -203,7 +204,7 @@ fn translations_are_complete_and_fill_placeholders() {
     use crate::i18n::{self, Lang};
     assert!(i18n::missing().is_empty(), "{:?}", i18n::missing());
     assert_eq!(i18n::tr_in(Lang::En, "Corbeille"), "Trash");
-    assert_eq!(i18n::trf_in(Lang::En, "{n} note(s) importée(s)", &[("n", &3)]), "3 note(s) imported");
+    assert_eq!(i18n::trf_in(Lang::En, "{n} notes importées", &[("n", &3)]), "3 notes imported");
     assert_eq!(i18n::tr_in(Lang::De, "Réglages"), "Einstellungen");
     assert_eq!(i18n::tr_in(Lang::Fr, "Corbeille"), "Corbeille");
     // old libraries (no language saved) stay French
@@ -453,7 +454,7 @@ fn links_already_in_the_local_copy_are_refused() {
     std::fs::remove_dir_all(repo.join("notes")).unwrap();
     symlink(&outside, repo.join("notes")).unwrap();
     symlink(outside.join("note.md"), repo.join("README.md")).unwrap();
-    crate::sync::write_repo(&repo, &notes).unwrap();
+    crate::sync::write_repo(&repo, &notes, &[]).unwrap();
     assert!(safefs_is_real_dir(&repo.join("notes")));
     assert_eq!(std::fs::read_to_string(outside.join("note.md")).unwrap(), note_file(42, "[]", "outside"));
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 2);
@@ -571,4 +572,181 @@ fn an_export_keeps_the_chosen_name() {
     assert_eq!(p, dir.join("notes"));
     assert!(std::fs::read_to_string(&p).unwrap().contains("<html"));
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep me");
+}
+
+/// A library that is there and cannot be read is never written over: it is put aside whole,
+/// and its notes come back from it and from the copy of the day before.
+#[test]
+fn an_unreadable_library_is_never_written_over() {
+    use crate::rescue::{self, Start};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-rescue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    assert!(matches!(rescue::open(), Start::Empty));
+    let mut lib = Library::sample();
+    for n in 0..200 {
+        lib.new_note(format!("# Note {n}\nété"));
+    }
+    lib.save().unwrap();
+    let whole = lib.notes.len();
+    // (reading it whole keeps one copy a day)
+    assert!(matches!(rescue::open(), Start::Library(l) if l.notes.len() == whole));
+    let copies = || std::fs::read_dir(dir.join("copies")).unwrap().flatten().count();
+    assert_eq!(copies(), 1);
+    // one wrong byte, a file cut short, a file of zeros: said, and the file stays as it is
+    let good = std::fs::read(&path).unwrap();
+    let mut wrong = good.clone();
+    let at = wrong.windows(5).rposition(|w| w == "été".as_bytes()).unwrap();
+    wrong[at] = 0xff;
+    for bad in [wrong, good[..good.len() / 3].to_vec(), vec![0; 4096], Vec::new()] {
+        std::fs::write(&path, &bad).unwrap();
+        let Start::Damaged(d) = rescue::open() else { panic!("read as a good library") };
+        assert_eq!((d.present, d.count()), (true, whole));
+        assert_eq!(std::fs::read(&path).unwrap(), bad, "the damaged file was touched");
+        // the answer: put aside, then the notes found are saved
+        let aside = rescue::set_aside().unwrap();
+        d.found.unwrap().save().unwrap();
+        assert_eq!(std::fs::read(&aside).unwrap(), bad);
+        assert!(matches!(rescue::open(), Start::Library(l) if l.notes.len() == whole));
+    }
+    // a folder in its place, or no right to read: not "no library" either
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(matches!(rescue::open(), Start::Damaged(d) if d.present && d.count() == whole));
+    std::fs::remove_dir(&path).unwrap();
+    // the file gone while its copies are there: said too
+    assert!(matches!(rescue::open(), Start::Damaged(d) if !d.present && d.count() == whole));
+    // a new notebook all the same: the last copy gets a name of its own
+    let held = rescue::hold_last_copy().unwrap();
+    assert!(held.exists() && copies() == 0 && matches!(rescue::open(), Start::Empty));
+    // three days are kept, no more
+    for day in 1..=6 {
+        std::fs::write(dir.join(format!("copies/library-2020-01-0{day}.json")), "{}").unwrap();
+    }
+    rescue::keep_copy(b"{}");
+    assert_eq!(copies(), rescue::DAYS_KEPT);
+    assert!(
+        !dir.join("copies/library-2020-01-04.json").exists() && dir.join("copies/library-2020-01-06.json").exists()
+    );
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A note of the repository that cannot be read is not a deleted note, and what somebody put
+/// in the repository by hand is not removed.
+#[test]
+fn an_unreadable_note_of_the_repository_is_deleted_nowhere() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let base = std::env::temp_dir().join(format!("gf-sync-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let remote = base.join("remote.git");
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+        let out = std::process::Command::new("git").current_dir(dir).args(who).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    git(&base, &["init", "-q", "--bare", "remote.git"]);
+    let settings = SyncSettings { repo_url: remote.display().to_string(), branch: "main".into(), ..Default::default() };
+    std::env::set_var("GRASSFIELD_DATA", base.join("a").join("library.json"));
+    let mut a = Library::sample();
+    let sync = |lib: &mut Library| {
+        lib.settings.sync.last_sync = now();
+        let out = crate::sync::run(settings.clone(), lib.notes.clone(), lib.synced_ids.clone());
+        assert!(out.ok, "{}", out.message);
+        crate::sync::apply(lib, out.merge.unwrap());
+        out.message
+    };
+    sync(&mut a);
+    let count = a.notes.len();
+    // somebody breaks a note on the server, writes their own presentation, and adds a file
+    git(&base, &["clone", "-q", "-b", "main", "remote.git", "hand"]);
+    let hand = base.join("hand");
+    let first = std::fs::read_dir(hand.join("notes")).unwrap().flatten().next().unwrap().path();
+    std::fs::write(&first, "sans en-tête").unwrap();
+    std::fs::write(hand.join("notes/idee.md"), "# Une idée").unwrap();
+    std::fs::write(hand.join("README.md"), "Mon dépôt").unwrap();
+    git(&hand, &["add", "-A"]);
+    git(&hand, &["commit", "-q", "-m", "x"]);
+    git(&hand, &["push", "-q"]);
+    // no note is lost here, and the files are all still there
+    let said = sync(&mut a);
+    assert_eq!(a.notes.len(), count, "{said}");
+    sync(&mut a);
+    assert_eq!(a.notes.len(), count);
+    git(&hand, &["pull", "-q"]);
+    let names: Vec<String> = std::fs::read_dir(hand.join("notes"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(names.iter().filter(|n| n.ends_with(".unreadable.md")).count(), 1, "{names:?}");
+    assert_eq!(names.len(), count + 2, "{names:?}");
+    assert_eq!(std::fs::read_to_string(hand.join("notes/idee.md")).unwrap(), "# Une idée");
+    assert_eq!(std::fs::read_to_string(hand.join("README.md")).unwrap(), "Mon dépôt");
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// "elodie" finds "Élodie", and "Élodie" finds "elodie".
+#[test]
+fn the_search_heeds_neither_accents_nor_capitals() {
+    let mut lib = Library::default();
+    let id = lib.new_note("# Réunion avec Élodie Mbarga\nL’œuvre du 3e trimestre #équipe/été".into());
+    let plain = lib.new_note("# reunion sans accent, e\u{301}crit autrement".into());
+    let found = |q: &str| {
+        let mut v = lib.visible(&Filter::All, q);
+        v.sort();
+        v
+    };
+    for q in ["elodie mbarga", "ÉLODIE", "oeuvre", "l'œuvre", "#equipe", "#équipe/ete", "Élodie"] {
+        assert_eq!(found(q), [id], "{q}");
+    }
+    assert_eq!(found("réunion"), [id, plain]);
+    assert_eq!(found("écrit"), [plain]);
+    assert!(found("elodia").is_empty());
+}
+
+/// A table is a table in every export, never lines of bars.
+#[test]
+fn tables_are_exported_as_tables() {
+    let text = "# Budget\n\n| Poste | Montant |\n|---|--:|\n| Loyer **cher** | 250 |\n| Eau & gaz | 40 |\n\nFin";
+    let html = crate::markdown::to_html("T", text, None);
+    assert!(html.contains("<th>Poste</th><th style=\"text-align:right\">Montant</th>"), "{html}");
+    assert!(html.contains("<td>Loyer <strong>cher</strong></td><td style=\"text-align:right\">250</td>"));
+    assert!(html.contains("<td>Eau &amp; gaz</td>") && !html.contains("|"));
+    let docx = String::from_utf8_lossy(&crate::export::docx("T", text).unwrap()).to_string();
+    assert_eq!((docx.matches("<w:tr>").count(), docx.matches("<w:tc>").count()), (3, 6));
+    assert!(docx.contains("Loyer cher") && !docx.contains("| "));
+    let rtf = crate::export::rtf(text);
+    assert_eq!(
+        (rtf.matches("\\row\n").count(), rtf.matches("\\cell").count() - rtf.matches("\\cellx").count()),
+        (3, 6)
+    );
+    let epub =
+        String::from_utf8_lossy(&crate::export::epub("T", text, 1, std::path::Path::new(".")).unwrap()).to_string();
+    assert!(epub.contains("<td>Loyer cher</td>"));
+    let dir = std::env::temp_dir().join(format!("gf-tables-{}", std::process::id()));
+    let note = crate::model::Note {
+        id: 1,
+        text: text.into(),
+        created: 0,
+        modified: 0,
+        pinned: false,
+        archived: false,
+        trashed: false,
+        attachments: vec![],
+    };
+    let txt = crate::export::export_note(&note, crate::export::Format::Txt, &dir).unwrap();
+    let txt = std::fs::read_to_string(txt).unwrap();
+    assert!(txt.contains("Loyer cher      250\n") && !txt.contains('|'), "{txt}");
+    let pdf = crate::export::export_note(&note, crate::export::Format::Pdf, &dir).unwrap();
+    if crate::attach::tools().pdf {
+        let read = crate::attach::read_text(&pdf);
+        assert!(read.contains("Loyer cher") && !read.contains('|'), "{read}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

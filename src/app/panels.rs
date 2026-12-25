@@ -171,9 +171,11 @@ impl GrassApp {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.label(crate::i18n::trf(
-                    "{n} note(s) seront effacées pour de bon.",
-                    &[("n", &n as &dyn std::fmt::Display)],
+                ui.label(crate::i18n::trn(
+                    n,
+                    "{n} note sera effacée pour de bon.",
+                    "{n} notes seront effacées pour de bon.",
+                    &[],
                 ));
                 ui.horizontal(|ui| {
                     if ui.button(crate::i18n::tr("Vider")).clicked() {

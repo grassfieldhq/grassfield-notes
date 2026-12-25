@@ -232,7 +232,7 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Choisissez l’icône de Grassfield Notes"),
-            crate::i18n::tr("Elle s’affiche dans la barre des tâches et en haut de la barre latérale."),
+            crate::i18n::tr("Elle s’affiche dans le Dock ou la barre des tâches, et en haut de la barre latérale."),
         );
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
@@ -451,12 +451,11 @@ impl GrassApp {
         ui.add_space(10.0);
         let n = self.lib.notes.iter().filter(|n| !n.trashed).count();
         let b = egui::Button::new(
-            egui::RichText::new(crate::i18n::trf(
-                "Exporter {n} note(s) en {0}",
-                &[
-                    ("0", &self.export_all_format.ext().to_uppercase() as &dyn std::fmt::Display),
-                    ("n", &n as &dyn std::fmt::Display),
-                ],
+            egui::RichText::new(crate::i18n::trn(
+                n,
+                "Exporter {n} note en {0}",
+                "Exporter {n} notes en {0}",
+                &[("0", &self.export_all_format.ext().to_uppercase())],
             ))
             .color(Color32::WHITE),
         )
@@ -512,6 +511,11 @@ impl GrassApp {
                 self.actions.push(Action::PickFiles(Purpose::Import));
             }
         });
+        ui.label(
+            egui::RichText::new(crate::i18n::tr("Une copie de vos notes est gardée pour chacun des trois derniers jours où vous les avez ouvertes, dans le dossier « copies ». Une note effacée pour de bon y reste ces quelques jours."))
+                .size(12.5)
+                .color(t.muted),
+        );
         Self::section(
             ui,
             t,
@@ -545,9 +549,10 @@ impl GrassApp {
         );
         let docs: usize = self.lib.notes.iter().map(|n| n.attachments.len()).sum();
         ui.label(
-            egui::RichText::new(crate::i18n::trf(
-                "{0} notes, {1} documents joints",
-                &[("0", &self.lib.notes.len() as &dyn std::fmt::Display), ("1", &docs as &dyn std::fmt::Display)],
+            egui::RichText::new(format!(
+                "{}, {}",
+                crate::i18n::trn(self.lib.notes.len(), "{n} note", "{n} notes", &[]),
+                crate::i18n::trn(docs, "{n} document joint", "{n} documents joints", &[]),
             ))
             .size(12.5)
             .color(t.muted),
