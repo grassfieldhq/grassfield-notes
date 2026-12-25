@@ -178,6 +178,57 @@ pub fn strip_markdown_line(line: &str) -> String {
     s.trim().to_string()
 }
 
+/// A text as it is searched: neither capitals nor accents count ("Élodie" is found by
+/// "elodie", and the other way round), nor how an accent is written (one letter, or a letter
+/// and a mark). The Latin letters of the common languages; the other scripts keep theirs.
+pub fn fold(s: &str) -> String {
+    const PLAIN: [(&str, &str); 28] = [
+        ("àáâãäåāăąǎạảấầẩẫậắằẳẵặ", "a"),
+        ("çćĉċč", "c"),
+        ("ďđ", "d"),
+        ("èéêëēĕėęěẹẻẽếềểễệ", "e"),
+        ("ĝğġģǧ", "g"),
+        ("ĥħ", "h"),
+        ("ìíîïĩīĭįıǐỉị", "i"),
+        ("ĵ", "j"),
+        ("ķ", "k"),
+        ("ĺļľŀł", "l"),
+        ("ñńņňŋ", "n"),
+        ("òóôõöøōŏőǒơọỏốồổỗộớờởỡợ", "o"),
+        ("ŕŗř", "r"),
+        ("śŝşšș", "s"),
+        ("ţťŧț", "t"),
+        ("ùúûüũūŭůűųǔưụủứừửữự", "u"),
+        ("ŵ", "w"),
+        ("ýÿŷỳỵỷỹ", "y"),
+        ("źżž", "z"),
+        ("æ", "ae"),
+        ("œ", "oe"),
+        ("ß", "ss"),
+        ("ɓ", "b"),
+        ("ɗ", "d"),
+        ("ɛ", "e"),
+        ("ɔ", "o"),
+        ("’ʼ", "'"),
+        ("\u{a0}\u{202f}", " "),
+    ];
+    static MAP: std::sync::OnceLock<std::collections::HashMap<char, &'static str>> = std::sync::OnceLock::new();
+    let map = MAP.get_or_init(|| PLAIN.iter().flat_map(|(from, to)| from.chars().map(move |c| (c, *to))).collect());
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars().flat_map(char::to_lowercase) {
+        match c {
+            _ if c.is_ascii() => out.push(c),
+            // (a mark written after its letter)
+            '\u{300}'..='\u{36f}' => {}
+            _ => match map.get(&c) {
+                Some(plain) => out.push_str(plain),
+                None => out.push(c),
+            },
+        }
+    }
+    out
+}
+
 fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || c == '/' || c == '-' || c == '_'
 }
@@ -598,7 +649,7 @@ impl Library {
 
     /// Notes visible in the list for a filter and a search query, sorted.
     pub fn visible(&self, filter: &Filter, query: &str) -> Vec<u64> {
-        let terms: Vec<String> = query.split_whitespace().map(|s| s.to_lowercase()).collect();
+        let terms: Vec<String> = query.split_whitespace().map(fold).collect();
         let mut v: Vec<&Note> = self
             .notes
             .iter()
@@ -607,18 +658,19 @@ impl Library {
                 if terms.is_empty() {
                     return true;
                 }
-                let mut lower = n.text.to_lowercase();
+                let mut plain = fold(&n.text);
                 for a in &n.attachments {
-                    lower.push('\n');
-                    lower.push_str(&a.name.to_lowercase());
-                    lower.push('\n');
-                    lower.push_str(&a.text.to_lowercase());
+                    plain.push('\n');
+                    plain.push_str(&fold(&a.name));
+                    plain.push('\n');
+                    plain.push_str(&fold(&a.text));
                 }
                 terms.iter().all(|t| {
                     if let Some(tag) = t.strip_prefix('#') {
-                        !tag.is_empty() && tag_matches(&self.tags_of(n), tag)
+                        let tags = self.tags_of(n).iter().map(|t| fold(t)).collect();
+                        !tag.is_empty() && tag_matches(&tags, tag)
                     } else {
-                        lower.contains(t.as_str())
+                        plain.contains(t.as_str())
                     }
                 })
             })
@@ -628,7 +680,7 @@ impl Library {
             b.pinned.cmp(&a.pinned).then_with(|| match sort {
                 SortMode::Modified => b.modified.cmp(&a.modified),
                 SortMode::Created => b.created.cmp(&a.created),
-                SortMode::Title => a.title().to_lowercase().cmp(&b.title().to_lowercase()),
+                SortMode::Title => fold(&a.title()).cmp(&fold(&b.title())),
             })
         });
         v.into_iter().map(|n| n.id).collect()
