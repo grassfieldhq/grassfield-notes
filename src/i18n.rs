@@ -14,6 +14,8 @@ mod table_b;
 mod table_c;
 #[path = "i18n_d.rs"]
 mod table_d;
+#[path = "i18n_e.rs"]
+mod table_e;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -103,10 +105,8 @@ fn table() -> &'static HashMap<&'static str, Row> {
     static T: OnceLock<HashMap<&'static str, Row>> = OnceLock::new();
     T.get_or_init(|| {
         let mut m = HashMap::new();
-        for row in
-            table_a::ROWS.iter().chain(table_b::ROWS.iter()).chain(table_c::ROWS.iter()).chain(table_d::ROWS.iter())
-        {
-            m.insert(row[0], *row);
+        for rows in [table_a::ROWS, table_b::ROWS, table_c::ROWS, table_d::ROWS, table_e::ROWS] {
+            m.extend(rows.iter().map(|row| (row[0], *row)));
         }
         m
     })
@@ -152,6 +152,14 @@ pub fn trf_in(l: Lang, fr: &'static str, args: &[(&str, &dyn std::fmt::Display)]
         s = s.replace(&format!("{{{name}}}"), &value.to_string());
     }
     s
+}
+
+/// A text about `n` things, in its form for one or for several (`{n}` is filled in).
+pub fn trn(n: usize, one: &'static str, several: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let single = if lang() == Lang::Fr { n < 2 } else { n == 1 };
+    let mut all: Vec<(&str, &dyn std::fmt::Display)> = vec![("n", &n)];
+    all.extend_from_slice(args);
+    trf(if single { one } else { several }, &all)
 }
 
 #[cfg(test)]

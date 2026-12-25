@@ -2,6 +2,7 @@
 
 mod attachments;
 mod chrome;
+mod damaged;
 mod editor;
 mod files;
 mod imageedit;
@@ -20,7 +21,7 @@ use crate::model::{
     self, format_date, format_full_date, now, tag_spans, wiki_links, word_count, EditorFont, Filter, Library, SortMode,
 };
 use crate::theme::{self, Theme};
-use crate::{attach, icons, sync};
+use crate::{attach, icons, rescue, sync};
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Id, Key, KeyboardShortcut, Layout, Margin,
     Modifiers, Pos2, Rect, Sense, Stroke, Vec2,
@@ -146,6 +147,12 @@ pub struct GrassApp {
     file_seq: u64,
     /// another window owns the library: this one doesn't save notes
     other_instance: bool,
+    /// the library could not be read: nothing is saved before the person's answer
+    damaged: Option<Box<rescue::Damaged>>,
+    /// the last save failed (what the system said): tried again, and shown meanwhile
+    save_error: Option<String>,
+    /// the window was asked to close while changes are not saved
+    quit_unsaved: bool,
     /// "Save as…" for a file in conflict: the system's Save panel is open
     save_as_panel: Option<(files::ConflictPrompt, std::sync::mpsc::Receiver<crate::portal::Answer>)>,
     /// an export whose destination is being chosen in the system's Save panel
@@ -166,7 +173,7 @@ impl GrassApp {
         // Screenshots use the built-in sample notes and never touch the saved library.
         // When another window already has the library open, this one only reads it.
         let other_instance = screenshot.is_none() && instance_lock::held_by_other();
-        let persist = screenshot.is_none() && !other_instance;
+        let mut persist = screenshot.is_none() && !other_instance;
         if persist {
             instance_lock::take();
         }
@@ -188,8 +195,31 @@ impl GrassApp {
                 }
             }
         }
-        let mut lib = if persist { Library::load_or_sample() } else { Library::sample() };
-        if !persist {
+        let mut damaged = None;
+        let mut lib = if persist {
+            Library::secure_data_dir();
+            match rescue::open() {
+                rescue::Start::Library(lib) => *lib,
+                rescue::Start::Empty => Library::sample(),
+                // nothing is saved until the person has said what to do
+                rescue::Start::Damaged(d) => {
+                    persist = false;
+                    let mut lib = Library::default();
+                    if let Some(found) = &d.found {
+                        lib.settings.language = found.settings.language;
+                        lib.settings.theme = found.settings.theme;
+                        lib.settings.follow_system = found.settings.follow_system;
+                    }
+                    damaged = Some(d);
+                    lib
+                }
+            }
+        } else if other_instance {
+            rescue::peek().unwrap_or_default()
+        } else {
+            Library::sample()
+        };
+        if screenshot.is_some() {
             lib.settings.language = Some(crate::i18n::lang());
         }
         if let Some(l) = lib.settings.language {
@@ -244,8 +274,12 @@ impl GrassApp {
             file_thumbs: Default::default(),
             file_seq: 0,
             other_instance,
+            damaged,
+            save_error: None,
+            quit_unsaved: false,
             pending_open: None,
             export_panel: None,
+            print_panel: None,
             save_as_panel: None,
             conflict_prompt: None,
             quit_confirmed: false,
@@ -370,13 +404,10 @@ impl GrassApp {
             self.dirty = false;
             return;
         }
-        if let Err(e) = self.lib.save() {
-            self.toast = Some((
-                crate::i18n::trf("Échec de l’enregistrement : {e}", &[("e", &e as &dyn std::fmt::Display)]),
-                0.0,
-            ));
-        }
-        self.dirty = false;
+        // (a change that could not be saved stays to be saved: it is tried again, and the
+        // window says so meanwhile)
+        self.save_error = self.lib.save().err().map(|e| e.to_string());
+        self.dirty = self.save_error.is_some();
     }
 
     fn notify(&mut self, ctx: &egui::Context, msg: impl Into<String>) {
@@ -1200,17 +1231,23 @@ impl eframe::App for GrassApp {
         let ctx = ui.ctx().clone();
         self.frame_no += 1;
         self.lib.refresh_index();
+        let unanswered = self.damaged.is_some() && self.active_file.is_none();
         crate::i18n::set(self.lib.settings.language.unwrap_or_else(crate::i18n::system));
         self.apply_theme(&ctx);
         chrome::resize_edges(&ctx);
-        self.menu_commands(&ctx);
-        self.shortcuts(&ctx);
-        self.import_dropped(&ctx);
+        if unanswered {
+            // (no command, no key, no dropped file: there is no notebook yet)
+            crate::menubar::chosen();
+        } else {
+            self.menu_commands(&ctx);
+            self.shortcuts(&ctx);
+            self.import_dropped(&ctx);
+        }
         self.apply_icon(&ctx);
         self.poll_background(&ctx);
         self.tick_files(&ctx);
         self.poll_inbox(&ctx);
-        if self.persist {
+        if self.persist || self.damaged.is_some() {
             let t_now = ctx.input(|i| i.time);
             if t_now - self.last_lock_beat > 20.0 {
                 self.last_lock_beat = t_now;
@@ -1220,7 +1257,10 @@ impl eframe::App for GrassApp {
         }
         let t = self.theme();
 
-        if self.show_settings {
+        self.unsaved_banner(ui);
+        if unanswered {
+            self.damaged_screen(ui);
+        } else if self.show_settings {
             // Settings take the whole window, so it's always clear where you are.
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(t.editor_bg))
@@ -1273,6 +1313,7 @@ impl eframe::App for GrassApp {
         self.confirm_window(&ctx);
         self.open_window(&ctx);
         self.check_quit(&ctx);
+        self.unsaved_window(&ctx);
         self.conflict_window(&ctx);
         self.toast(&ctx);
         self.run_actions(&ctx);
@@ -1280,9 +1321,12 @@ impl eframe::App for GrassApp {
         // autosave a moment after the last change
         if self.dirty {
             let now_t = ctx.input(|i| i.time);
-            if now_t - self.last_change > 1.0 {
+            let wait = if self.save_error.is_some() { 10.0 } else { 1.0 };
+            if now_t - self.last_change > wait {
                 self.save_now();
-            } else {
+                self.last_change = now_t;
+            }
+            if self.dirty {
                 ctx.request_repaint_after(std::time::Duration::from_millis(1100));
             }
         }
@@ -1294,7 +1338,7 @@ impl eframe::App for GrassApp {
             self.save_now();
         }
         self.save_files_on_exit();
-        if self.persist {
+        if self.persist || self.damaged.is_some() {
             instance_lock::release();
         }
     }

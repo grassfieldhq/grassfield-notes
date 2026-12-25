@@ -14,6 +14,7 @@ mod menubar;
 mod model;
 mod platform;
 mod portal;
+mod rescue;
 mod safefs;
 mod secrets;
 mod sketch;

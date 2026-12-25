@@ -341,14 +341,22 @@ impl GrassApp {
             ed.name.clone()
         } else {
             let stem = ed.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&ed.name);
-            format!("{stem}.png")
+            // (never the name of another picture of the note)
+            let free = |n: &String| std::fs::symlink_metadata(dir.join(n)).is_err();
+            let names = std::iter::once(format!("{stem}.png")).chain((2..).map(|k| format!("{stem}-{k}.png")));
+            names.into_iter().find(free).unwrap_or_default()
         };
         let path = dir.join(&new_name);
-        let result = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-            image::DynamicImage::ImageRgba8(out).to_rgb8().save_with_format(&path, image::ImageFormat::Jpeg)
+        let mut bytes = Vec::new();
+        let mut to = std::io::Cursor::new(&mut bytes);
+        let made = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+            image::DynamicImage::ImageRgba8(out).to_rgb8().write_to(&mut to, image::ImageFormat::Jpeg)
         } else {
-            out.save_with_format(&path, image::ImageFormat::Png)
+            out.write_to(&mut to, image::ImageFormat::Png)
         };
+        // (whole or not at all: a full disk leaves the picture as it was)
+        let result =
+            made.map_err(std::io::Error::other).and_then(|_| crate::safefs::write_atomic(&path, &bytes, 0o600));
         if let Err(e) = result {
             self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
             return;

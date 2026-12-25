@@ -32,8 +32,17 @@ const PALETTE: [[u8; 3]; 9] = [
 impl GrassApp {
     /// Open the sketch window for a new sketch, or to edit an existing one.
     pub(super) fn open_sketch(&mut self, note_id: u64, name: Option<String>) {
-        let sk =
-            name.as_ref().and_then(|n| sketch::load(&Library::attachment_dir(note_id).join(n))).unwrap_or_default();
+        let sk = match &name {
+            None => sketch::Sketch::default(),
+            Some(n) => match sketch::load(&Library::attachment_dir(note_id).join(n)) {
+                Some(sk) => sk,
+                // (never an empty page over a drawing that is there)
+                None => {
+                    self.toast = Some((tr("Ce croquis ne peut plus être modifié : ses traits sont illisibles. Son image reste dans la note.").into(), 0.0));
+                    return;
+                }
+            },
+        };
         self.sketcher = Some(SketchEditor {
             note_id,
             name,

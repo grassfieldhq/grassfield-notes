@@ -451,25 +451,6 @@ impl Library {
         Self::data_dir().join("attachments").join(note_id.to_string())
     }
 
-    pub fn load_or_sample() -> Self {
-        let p = Self::data_path();
-        Self::secure_data_dir();
-        if let Ok(s) = std::fs::read_to_string(&p) {
-            if let Ok(lib) = serde_json::from_str::<Library>(&s) {
-                return lib;
-            }
-            // keep a copy of an unreadable file instead of overwriting it
-            let _ = crate::safefs::copy_regular(
-                &p,
-                crate::safefs::Links::Refuse,
-                &p.with_extension("json.bak"),
-                1 << 30,
-                0o600,
-            );
-        }
-        Self::sample()
-    }
-
     /// Create the data folder when it does not exist yet: private to its owner (0700).
     /// A folder that already exists is left as it is.
     fn ensure_data_dir() -> std::io::Result<()> {
@@ -528,7 +509,9 @@ impl Library {
         let p = Self::data_path();
         Self::ensure_data_dir()?;
         let s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::safefs::write_atomic(&p, s.as_bytes(), 0o600)
+        crate::safefs::write_atomic(&p, s.as_bytes(), 0o600)?;
+        crate::rescue::keep_copy(s.as_bytes());
+        Ok(())
     }
 
     pub fn new_note(&mut self, text: String) -> u64 {

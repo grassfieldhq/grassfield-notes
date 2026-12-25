@@ -204,9 +204,14 @@ pub fn save(sk: &Sketch, png: &Path) -> std::io::Result<()> {
     if let Some(d) = png.parent() {
         std::fs::create_dir_all(d)?;
     }
-    rasterize(sk).save(png).map_err(std::io::Error::other)?;
+    let mut picture = Vec::new();
+    rasterize(sk)
+        .write_to(&mut std::io::Cursor::new(&mut picture), image::ImageFormat::Png)
+        .map_err(std::io::Error::other)?;
     let json = serde_json::to_string(sk).map_err(std::io::Error::other)?;
-    std::fs::write(sidecar(png), json)
+    // (whole or not at all: a full disk leaves the drawing as it was)
+    crate::safefs::write_atomic(&sidecar(png), json.as_bytes(), 0o600)?;
+    crate::safefs::write_atomic(png, &picture, 0o600)
 }
 
 #[cfg(test)]

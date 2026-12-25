@@ -324,6 +324,15 @@ impl GrassApp {
             self.show_settings = false;
             self.active_file = Some(i);
             self.conflict_prompt = Some(ConflictPrompt { uid: self.files[i].uid, then: AfterConflict::Quit });
+            return;
+        }
+        // the last changes are saved before the window goes; when they cannot be, it says so
+        if self.persist && self.dirty {
+            self.save_now();
+            if self.dirty {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.quit_unsaved = true;
+            }
         }
     }
 
@@ -549,7 +558,8 @@ impl GrassApp {
             let item = InboxItem { text, base_dir: dir };
             let path = inbox_dir().join(format!("{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S%3f")));
             let ok = std::fs::create_dir_all(inbox_dir()).is_ok()
-                && serde_json::to_string(&item).ok().map(|s| std::fs::write(&path, s).is_ok()).unwrap_or(false);
+                && serde_json::to_string(&item)
+                    .is_ok_and(|s| crate::safefs::write_atomic(&path, s.as_bytes(), 0o600).is_ok());
             let msg = if ok {
                 trf("« {name} » envoyé à vos notes dans l’autre fenêtre", &[("name", &name)])
             } else {
@@ -576,17 +586,21 @@ impl GrassApp {
             if p.extension().and_then(|x| x.to_str()) != Some("json") {
                 continue;
             }
-            if let Some(item) =
-                std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str::<InboxItem>(&s).ok())
-            {
-                if self.add_text_to_library(ctx, &item.text, &item.base_dir).is_some() {
-                    added += 1;
+            match std::fs::read_to_string(&p).ok().and_then(|s| serde_json::from_str::<InboxItem>(&s).ok()) {
+                Some(item) => {
+                    if self.add_text_to_library(ctx, &item.text, &item.base_dir).is_some() {
+                        added += 1;
+                    }
+                    let _ = std::fs::remove_file(&p);
+                }
+                // (what cannot be read is put aside, never removed)
+                None => {
+                    let _ = std::fs::rename(&p, p.with_extension("unreadable"));
                 }
             }
-            let _ = std::fs::remove_file(&p);
         }
         if added > 0 {
-            self.notify(ctx, trf("{n} fichier(s) ajouté(s) à vos notes", &[("n", &added)]));
+            self.notify(ctx, trn(added, "{n} fichier ajouté à vos notes", "{n} fichiers ajoutés à vos notes", &[]));
         }
     }
 
