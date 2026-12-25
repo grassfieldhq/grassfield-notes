@@ -75,6 +75,8 @@ pub fn keep_copy(json: &[u8]) {
     if std::fs::create_dir_all(&dir).is_err() || !safefs::is_real_dir(&dir) {
         return;
     }
+    #[cfg(unix)]
+    let _ = std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700));
     if safefs::write_atomic(&path, json, 0o600).is_ok() {
         for (_, old) in copies().into_iter().skip(DAYS_KEPT) {
             let _ = std::fs::remove_file(old);
