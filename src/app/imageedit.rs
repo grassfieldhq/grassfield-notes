@@ -73,7 +73,7 @@ impl GrassApp {
                 ed.refresh_texture(ctx);
                 self.image_editor = Some(ed);
             }
-            Err(e) => self.notify(ctx, trf("Image illisible : {e}", &[("e", &e)])),
+            Err(e) => self.notify(ctx, trf("Image illisible : {e}", &[("e", &e)])),
         }
     }
 
@@ -287,7 +287,7 @@ impl GrassApp {
                     ui.label(egui::RichText::new(format!("{fw} × {fh} px")).color(t.text));
                     ui.label(
                         egui::RichText::new(trf(
-                            "(origine : {w} × {h} px)",
+                            "(origine : {w} × {h} px)",
                             &[("w", &ed.img.width()), ("h", &ed.img.height())],
                         ))
                         .color(t.muted)
@@ -350,7 +350,7 @@ impl GrassApp {
             out.save_with_format(&path, image::ImageFormat::Png)
         };
         if let Err(e) = result {
-            self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
+            self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
             return;
         }
         if new_name != ed.name {

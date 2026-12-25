@@ -239,7 +239,7 @@ impl GrassApp {
             .clone()
             .unwrap_or_else(|| format!("{}-{}.png", tr("croquis"), chrono::Local::now().format("%Y%m%d-%H%M%S")));
         if let Err(e) = sketch::save(&ed.sketch, &dir.join(&name)) {
-            self.notify(ctx, crate::i18n::trf("Croquis non enregistré : {e}", &[("e", &e)]));
+            self.notify(ctx, crate::i18n::trf("Croquis non enregistré : {e}", &[("e", &e)]));
             return;
         }
         self.thumbs.invalidate(ed.note_id, &name);

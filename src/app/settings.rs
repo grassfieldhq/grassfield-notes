@@ -14,7 +14,7 @@ impl GrassApp {
         let pages = [
             (SettingsPage::Language, Symbol::Globe, crate::i18n::tr("Langue")),
             (SettingsPage::Appearance, Symbol::Appearance, crate::i18n::tr("Apparence")),
-            (SettingsPage::Icon, Symbol::Grass, crate::i18n::tr("Icône de l'app")),
+            (SettingsPage::Icon, Symbol::Grass, crate::i18n::tr("Icône de l’app")),
             (SettingsPage::Editor, Symbol::Pencil, crate::i18n::tr("Éditeur")),
             (SettingsPage::Sync, Symbol::Sync, crate::i18n::tr("Synchronisation GitHub")),
             (SettingsPage::Export, Symbol::Export, crate::i18n::tr("Export")),
@@ -95,13 +95,13 @@ impl GrassApp {
         Self::section(
             ui,
             t,
-            crate::i18n::tr("Langue de l'interface"),
+            crate::i18n::tr("Langue de l’interface"),
             crate::i18n::tr("Les notes elles-mêmes ne sont pas traduites."),
         );
         let current = self.lib.settings.language;
         let auto_label = format!(
             "{}  ·  {}",
-            crate::i18n::tr("Automatique (langue de l'ordinateur)"),
+            crate::i18n::tr("Automatique (langue de l’ordinateur)"),
             crate::i18n::system().native_name()
         );
         let mut choices: Vec<(Option<crate::i18n::Lang>, String)> = vec![(None, auto_label)];
@@ -144,8 +144,8 @@ impl GrassApp {
         let mut changed = false;
         let mut follow = self.lib.settings.follows_system();
         let hint =
-            crate::i18n::tr("Le thème Grassfield, clair ou sombre comme le reste de l'ordinateur, avec sa couleur.");
-        if chrome::switch(ui, t, &mut follow, crate::i18n::tr("Suivre l'apparence du système")) {
+            crate::i18n::tr("Le thème Grassfield, clair ou sombre comme le reste de l’ordinateur, avec sa couleur.");
+        if chrome::switch(ui, t, &mut follow, crate::i18n::tr("Suivre l’apparence du système")) {
             // (off: the theme shown now becomes the one chosen)
             let shown = if t.dark { theme::GRASSFIELD_DARK } else { theme::GRASSFIELD_LIGHT };
             if follow {
@@ -231,8 +231,8 @@ impl GrassApp {
         Self::section(
             ui,
             t,
-            crate::i18n::tr("Choisissez l'icône de Grassfield Notes"),
-            crate::i18n::tr("Elle s'affiche dans la barre des tâches et en haut de la barre latérale."),
+            crate::i18n::tr("Choisissez l’icône de Grassfield Notes"),
+            crate::i18n::tr("Elle s’affiche dans la barre des tâches et en haut de la barre latérale."),
         );
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
@@ -275,7 +275,7 @@ impl GrassApp {
         let s = &mut self.lib.settings;
         Self::section(ui, t, crate::i18n::tr("Texte"), "");
         egui::Grid::new("prefs-editor").num_columns(2).spacing([24.0, 14.0]).show(ui, |ui| {
-            ui.label(crate::i18n::tr("Police de l'éditeur"));
+            ui.label(crate::i18n::tr("Police de l’éditeur"));
             ui.horizontal(|ui| {
                 changed |= ui.selectable_value(&mut s.editor_font, EditorFont::Sans, "Sans").changed();
                 changed |= ui.selectable_value(&mut s.editor_font, EditorFont::Serif, "Serif").changed();
@@ -311,7 +311,7 @@ impl GrassApp {
         let mut forget_token = false;
         ui.label(
             egui::RichText::new(
-                crate::i18n::tr("Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l'emporte."),
+                crate::i18n::tr("Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l’emporte."),
             )
             .size(13.0)
             .color(t.muted),
@@ -320,7 +320,7 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Dépôt"),
-            crate::i18n::tr("Créez d'abord un dépôt vide et privé sur github.com."),
+            crate::i18n::tr("Créez d’abord un dépôt vide et privé sur github.com."),
         );
         let s = &mut self.lib.settings.sync;
         egui::Grid::new("prefs-sync").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
@@ -337,11 +337,11 @@ impl GrassApp {
             changed |=
                 ui.add(egui::TextEdit::singleline(&mut s.branch).hint_text("main").desired_width(160.0)).changed();
             ui.end_row();
-            ui.label(crate::i18n::tr("Jeton d'accès"));
+            ui.label(crate::i18n::tr("Jeton d’accès"));
             ui.horizontal(|ui| {
                 // the token goes to the system keyring when the field is left, never to the notes folder
                 let hint = if s.token_in_keyring {
-                    crate::i18n::tr("•••••• enregistré dans le trousseau du système")
+                    crate::i18n::tr("•••••• enregistré dans le Coffre du système")
                 } else {
                     crate::i18n::tr("ghp_… (facultatif avec SSH)")
                 };
@@ -357,7 +357,7 @@ impl GrassApp {
                 if (s.token_in_keyring || !s.token.is_empty())
                     && ui
                         .add_enabled(self.secret_job.is_none(), egui::Button::new(crate::i18n::tr("Oublier")))
-                        .on_hover_text(crate::i18n::tr("Retirer le jeton du trousseau du système"))
+                        .on_hover_text(crate::i18n::tr("Retirer le jeton du Coffre du système"))
                         .clicked()
                 {
                     forget_token = true;
@@ -385,7 +385,7 @@ impl GrassApp {
         }
         ui.label(
             egui::RichText::new(
-                crate::i18n::tr("Jeton : sur GitHub, Paramètres › Developer settings › Personal access tokens › Fine-grained, accès « Contents : lecture et écriture » au dépôt. Il est rangé dans le trousseau du système, jamais avec vos notes. Avec une adresse git@github.com:…, votre clé SSH est utilisée et le jeton n'est pas nécessaire."),
+                crate::i18n::tr("Jeton : sur GitHub, Paramètres › Developer settings › Personal access tokens › Fine-grained, accès « Contents : lecture et écriture » au dépôt. Il est rangé dans le Coffre du système, jamais avec vos notes. Avec une adresse git@github.com:…, votre clé SSH est utilisée et le jeton n’est pas nécessaire."),
             )
             .size(12.0)
             .color(t.muted),
@@ -419,7 +419,7 @@ impl GrassApp {
         ui.label(
             egui::RichText::new(if last > 0 {
                 crate::i18n::trf(
-                    "Dernière synchronisation : {0}",
+                    "Dernière synchronisation : {0}",
                     &[("0", &format_full_date(last) as &dyn std::fmt::Display)],
                 )
             } else {
@@ -436,7 +436,7 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Exporter toutes les notes"),
-            crate::i18n::tr("Une note s'exporte aussi depuis son menu « ••• » ou un clic droit dans la liste."),
+            crate::i18n::tr("Une note s’exporte aussi depuis son menu « ••• » ou un clic droit dans la liste."),
         );
         ui.horizontal_wrapped(|ui| {
             for f in export::ALL {
@@ -464,7 +464,7 @@ impl GrassApp {
         }
         ui.label(
             egui::RichText::new(crate::i18n::trf(
-                "Dossier : {0}",
+                "Dossier : {0}",
                 &[("0", &Self::export_dir().display() as &dyn std::fmt::Display)],
             ))
             .size(12.0)
@@ -494,7 +494,7 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Vos notes restent sur cet ordinateur"),
-            crate::i18n::tr("Elles fonctionnent sans connexion ; la synchronisation GitHub est facultative."),
+            crate::i18n::tr("Elles fonctionnent sans connexion ; la synchronisation GitHub est facultative."),
         );
         ui.label(egui::RichText::new(Library::data_path().display().to_string()).monospace().size(12.0).color(t.muted));
         ui.horizontal(|ui| {
@@ -512,7 +512,7 @@ impl GrassApp {
             t,
             crate::i18n::tr("Fichiers Markdown"),
             crate::i18n::tr(
-                "Grassfield Notes peut aussi lire et modifier n'importe quel fichier .md, sans l'ajouter à vos notes.",
+                "Grassfield Notes peut aussi lire et modifier n’importe quel fichier .md, sans l’ajouter à vos notes.",
             ),
         );
         ui.horizontal_wrapped(|ui| {
@@ -524,7 +524,7 @@ impl GrassApp {
             if !grassfield
                 && ui
                     .button(crate::i18n::tr("Ouvrir les fichiers .md avec Grassfield Notes"))
-                    .on_hover_text(crate::i18n::tr("Double-cliquer sur un fichier .md l'ouvrira ici"))
+                    .on_hover_text(crate::i18n::tr("Double-cliquer sur un fichier .md l’ouvrira ici"))
                     .clicked()
             {
                 let msg = desktop::associate_markdown();
@@ -533,7 +533,7 @@ impl GrassApp {
         });
         ui.label(
             egui::RichText::new(crate::i18n::tr(
-                "Vous pouvez aussi glisser un fichier .md dans la fenêtre, ou lancer : grassfield-notes fichier.md",
+                "Vous pouvez aussi glisser un fichier .md dans la fenêtre, ou lancer : grassfield-notes fichier.md",
             ))
             .size(12.0)
             .color(t.muted),
@@ -564,7 +564,7 @@ impl GrassApp {
             ui.end_row();
         });
         if !tools.ocr || !tools.pdf {
-            ui.label(egui::RichText::new(crate::i18n::tr("Installez « tesseract » et « poppler » avec le gestionnaire de paquets pour activer la recherche dans les documents.")).size(12.0).color(t.muted));
+            ui.label(egui::RichText::new(crate::i18n::tr("Installez « tesseract » et « poppler » avec le gestionnaire de paquets pour activer la recherche dans les documents.")).size(12.0).color(t.muted));
         }
         ui.horizontal(|ui| {
             if ui.button(crate::i18n::tr("Numériser un document…")).clicked() {
@@ -591,8 +591,8 @@ impl GrassApp {
                 (crate::i18n::tr("Ctrl+Maj+I"), "Infos sur la note"),
                 (crate::i18n::tr("Ctrl+Maj+P"), crate::i18n::tr("Épingler")),
                 (crate::i18n::tr("Ctrl+Maj+E"), crate::i18n::tr("Exporter en Markdown")),
-                ("Ctrl+,", crate::i18n::tr("Préférences")),
-                (crate::i18n::tr("Échap"), crate::i18n::tr("Fermer les préférences")),
+                ("Ctrl+,", crate::i18n::tr("Réglages")),
+                (crate::i18n::tr("Échap"), crate::i18n::tr("Fermer les réglages")),
             ] {
                 ui.label(
                     egui::RichText::new(crate::platform::shortcut_label(k)).monospace().size(13.0).color(t.accent_text),
@@ -613,11 +613,11 @@ mod desktop {
     #[cfg(target_os = "linux")]
     pub fn associate_markdown() -> String {
         let Some(apps) = dirs::data_dir().map(|d| d.join("applications")) else {
-            return tr("Dossier des applications introuvable").to_string();
+            return tr("Dossier des apps introuvable").to_string();
         };
         let exe = match std::env::current_exe() {
             Ok(e) => e,
-            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
+            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
         };
         let icon = crate::model::Library::data_dir().join("grassfield-notes.png");
         let _ = std::fs::create_dir_all(crate::model::Library::data_dir());
@@ -631,7 +631,7 @@ mod desktop {
         if let Err(e) =
             std::fs::create_dir_all(&apps).and_then(|_| std::fs::write(apps.join("grassfield-notes.desktop"), desktop))
         {
-            return trf("Association impossible : {e}", &[("e", &e)]);
+            return trf("Association impossible : {e}", &[("e", &e)]);
         }
         let mut ok = true;
         for mime in ["text/markdown", "text/x-markdown"] {
@@ -643,9 +643,9 @@ mod desktop {
         }
         let _ = std::process::Command::new("update-desktop-database").arg(&apps).status();
         if ok {
-            tr("Les fichiers .md s'ouvriront désormais avec Grassfield Notes").to_string()
+            tr("Les fichiers .md s’ouvriront désormais avec Grassfield Notes").to_string()
         } else {
-            tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
+            tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
         }
     }
 
@@ -655,7 +655,7 @@ mod desktop {
     pub fn associate_markdown() -> String {
         let exe = match std::env::current_exe() {
             Ok(e) => e.display().to_string(),
-            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
+            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
         };
         let open_cmd = format!("\"{exe}\" \"%1\"");
         let icon = format!("\"{exe}\",0");
@@ -694,10 +694,10 @@ mod desktop {
                 .map(|s| s.success())
                 .unwrap_or(false);
             if !ok {
-                return trf("Association impossible : {e}", &[("e", &k[0])]);
+                return trf("Association impossible : {e}", &[("e", &k[0])]);
             }
         }
-        tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
+        tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
     }
 
     /// macOS opens documents through system events the app can't receive yet,

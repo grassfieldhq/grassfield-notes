@@ -144,7 +144,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
 }
 
 pub fn image_placeholder(name: &str) -> String {
-    crate::i18n::trf("[Image : {name}]", &[("name", &name)])
+    crate::i18n::trf("[Image : {name}]", &[("name", &name)])
 }
 
 fn xml(s: &str) -> String {

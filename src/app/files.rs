@@ -62,10 +62,10 @@ pub(super) struct ConflictPrompt {
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => {
-            return Err(tr("Le fichier a été remplacé par un lien : il n'a pas été enregistré.").to_string())
+            return Err(tr("Le fichier a été remplacé par un lien : il n’a pas été enregistré.").to_string())
         }
         Ok(m) if !m.is_file() => {
-            return Err(tr("Ce n'est plus un fichier ordinaire : il n'a pas été enregistré.").to_string())
+            return Err(tr("Ce n’est plus un fichier ordinaire : il n’a pas été enregistré.").to_string())
         }
         _ => {}
     }
@@ -92,7 +92,7 @@ pub(super) const MAX_OPEN_BYTES: u64 = 32 * 1024 * 1024;
 fn read_text(path: &Path) -> Result<String, String> {
     let bytes = crate::safefs::read_regular(path, crate::safefs::Links::Follow, MAX_OPEN_BYTES)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    String::from_utf8(bytes).map_err(|_| trf("{name} n'est pas un fichier texte (UTF-8)", &[("name", &path.display())]))
+    String::from_utf8(bytes).map_err(|_| trf("{name} n’est pas un fichier texte (UTF-8)", &[("name", &path.display())]))
 }
 
 impl OpenFile {
@@ -274,7 +274,7 @@ impl GrassApp {
                     self.files.push(f);
                     self.active_file = Some(self.files.len() - 1);
                 }
-                Err(e) => self.notify(ctx, trf("Impossible d'ouvrir le fichier : {e}", &[("e", &e)])),
+                Err(e) => self.notify(ctx, trf("Impossible d’ouvrir le fichier : {e}", &[("e", &e)])),
             }
         }
     }
@@ -291,7 +291,7 @@ impl GrassApp {
         }
         if self.files[i].dirty() {
             if let Err(e) = self.files[i].save() {
-                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
                 return;
             }
         }
@@ -308,8 +308,8 @@ impl GrassApp {
             None => export::export_note_with(&note, fmt, &Self::export_dir(), &f.dir()),
         };
         let msg = match res {
-            Ok(p) => trf("Exporté : {0}", &[("0", &p.display())]),
-            Err(e) => trf("Export impossible : {e}", &[("e", &e)]),
+            Ok(p) => trf("Exporté : {0}", &[("0", &p.display())]),
+            Err(e) => trf("Export impossible : {e}", &[("e", &e)]),
         };
         self.notify(ctx, msg);
     }
@@ -346,9 +346,9 @@ impl GrassApp {
         let mut choice = None;
         egui::Modal::new(Id::unique("file-conflict")).show(ctx, |ui| {
             ui.set_max_width(480.0);
-            ui.label(egui::RichText::new(trf("« {name} » a été modifié par un autre programme pendant que vous le modifiiez ici.", &[("name", &name)])).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
+            ui.label(egui::RichText::new(trf("« {name} » a été modifié par un autre programme pendant que vous le modifiiez ici.", &[("name", &name)])).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(tr("Quelle version garder ? « Enregistrer sous… » garde les deux : votre version va dans un nouveau fichier.")).color(t.muted));
+            ui.label(egui::RichText::new(tr("Quelle version garder ? « Enregistrer sous… » garde les deux : votre version va dans un nouveau fichier.")).color(t.muted));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if ui.button(tr("Garder ma version")).clicked() {
@@ -371,7 +371,7 @@ impl GrassApp {
             Choice::Mine => match self.files[i].save() {
                 Ok(()) => true,
                 Err(e) => {
-                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
                     false
                 }
             },
@@ -397,7 +397,7 @@ impl GrassApp {
                     true
                 }
                 Err(e) => {
-                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
                     false
                 }
             },
@@ -439,7 +439,7 @@ impl GrassApp {
                 self.after_conflict(ctx, i, prompt.then);
             }
             Err(e) => {
-                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
                 self.conflict_prompt = Some(prompt);
             }
         }
@@ -498,7 +498,7 @@ impl GrassApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(1500));
         }
         for e in errors {
-            self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+            self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
         }
     }
 
@@ -542,7 +542,7 @@ impl GrassApp {
             if let Some(id) = self.add_text_to_library(ctx, &text, &dir) {
                 self.filter = Filter::All;
                 self.selected = Some(id);
-                self.notify(ctx, trf("« {name} » ajouté à vos notes", &[("name", &name)]));
+                self.notify(ctx, trf("« {name} » ajouté à vos notes", &[("name", &name)]));
             }
         } else if self.other_instance {
             // the window that owns the library picks it up within a few seconds
@@ -551,9 +551,9 @@ impl GrassApp {
             let ok = std::fs::create_dir_all(inbox_dir()).is_ok()
                 && serde_json::to_string(&item).ok().map(|s| std::fs::write(&path, s).is_ok()).unwrap_or(false);
             let msg = if ok {
-                trf("« {name} » envoyé à vos notes dans l'autre fenêtre", &[("name", &name)])
+                trf("« {name} » envoyé à vos notes dans l’autre fenêtre", &[("name", &name)])
             } else {
-                tr("Impossible d'ajouter le fichier à vos notes").to_string()
+                tr("Impossible d’ajouter le fichier à vos notes").to_string()
             };
             self.notify(ctx, msg);
         }
@@ -624,7 +624,7 @@ impl GrassApp {
                     k += 1;
                 }
                 if let Err(e) = std::fs::copy(&p, &dst) {
-                    self.notify(ctx, trf("Impossible de joindre {0} : {e}", &[("0", &p.display()), ("e", &e)]));
+                    self.notify(ctx, trf("Impossible de joindre {0} : {e}", &[("0", &p.display()), ("e", &e)]));
                     continue;
                 }
                 dst
@@ -659,7 +659,7 @@ impl GrassApp {
         } else if save_now {
             match self.files[i].save() {
                 Ok(()) => self.notify(&ctx, tr("Fichier enregistré")),
-                Err(e) => self.notify(&ctx, trf("Fichier non enregistré : {e}", &[("e", &e)])),
+                Err(e) => self.notify(&ctx, trf("Fichier non enregistré : {e}", &[("e", &e)])),
             }
         }
         if close_now {
@@ -786,7 +786,7 @@ impl GrassApp {
         }
         if let Some(fmt) = export_fmt {
             if self.export_panel.is_some() {
-                self.notify(&ctx, tr("Un export attend déjà que vous choisissiez où l'enregistrer."));
+                self.notify(&ctx, tr("Un export attend déjà que vous choisissiez où l’enregistrer."));
             } else if self.screenshot.is_none() && crate::portal::available() {
                 let name = export::file_name(&self.files[i].as_note(), fmt);
                 let rx = crate::portal::ask(
@@ -807,7 +807,7 @@ impl GrassApp {
             (f.conflict, f.error.clone(), f.read_only)
         };
         if err.is_none() && self.files[i].plain {
-            err = Some(tr("Ce fichier est trop volumineux pour être modifié ici : il s'ouvre en lecture seule, sans mise en forme.").to_string());
+            err = Some(tr("Ce fichier est trop volumineux pour être modifié ici : il s’ouvre en lecture seule, sans mise en forme.").to_string());
         }
         if conflict || err.is_some() {
             egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.6)).inner_margin(Margin::symmetric(16, 8)).show(
@@ -999,7 +999,7 @@ impl GrassApp {
                 }
                 LinkAction::Ask(req) => self.pending_open = Some(req),
                 LinkAction::Unsupported => {
-                    self.notify(&ctx, trf("Ce type de lien n'est pas pris en charge : {0}", &[("0", &target)]))
+                    self.notify(&ctx, trf("Ce type de lien n’est pas pris en charge : {0}", &[("0", &target)]))
                 }
                 LinkAction::Nothing => {}
             }

@@ -28,7 +28,7 @@ impl GrassApp {
                         .color(t.muted),
                     );
                     ui.label(
-                        egui::RichText::new(crate::i18n::tr("clic : ouvrir · clic droit : plus d'options"))
+                        egui::RichText::new(crate::i18n::tr("clic : ouvrir · clic droit : plus d’options"))
                             .size(11.5)
                             .color(t.faint),
                     );

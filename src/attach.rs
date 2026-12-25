@@ -150,7 +150,7 @@ pub fn store(note_id: u64, src: &Path) -> std::io::Result<Attachment> {
     if kind_of(src, crate::safefs::Links::Follow).is_none() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            crate::i18n::tr("ce n'est ni une image ni un PDF"),
+            crate::i18n::tr("ce n’est ni une image ni un PDF"),
         ));
     }
     let dir = Library::attachment_dir(note_id);

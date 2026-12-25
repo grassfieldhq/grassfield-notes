@@ -153,7 +153,7 @@ fn menus(l: &Look) -> Vec<(&'static str, Vec<Line>)> {
                 line(tr("Infos"), "Control+Shift+I", C::Info).when(library).tick(l.info),
                 line(tr("Afficher les aperçus"), "", C::Previews).when(library).tick(l.previews),
                 separator(),
-                line(tr("Préférences"), "Control+comma", C::Settings),
+                line(tr("Réglages"), "Control+comma", C::Settings),
             ],
         ),
     ]

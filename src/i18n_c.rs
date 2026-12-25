@@ -38,7 +38,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Esboço guardado na nota",
     ],
     [
-        "Croquis non enregistré : {e}",
+        "Croquis non enregistré : {e}",
         "Sketch not saved: {e}",
         "No se guardó el boceto: {e}",
         "Skizze nicht gespeichert: {e}",
@@ -55,7 +55,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ],
     ["Modifier le croquis", "Edit sketch", "Editar boceto", "Skizze bearbeiten", "Modifica schizzo", "Editar esboço"],
     [
-        "Double-clic : modifier le croquis",
+        "Double-clic : modifier le croquis",
         "Double-click: edit sketch",
         "Doble clic: editar boceto",
         "Doppelklick: Skizze bearbeiten",
@@ -63,7 +63,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Duplo clique: editar esboço",
     ],
     [
-        "Double-clic : recadrer / redimensionner",
+        "Double-clic : recadrer / redimensionner",
         "Double-click: crop / resize",
         "Doble clic: recortar / redimensionar",
         "Doppelklick: zuschneiden / skalieren",
@@ -107,7 +107,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Réinitialiser", "Reset", "Restablecer", "Zurücksetzen", "Reimposta", "Repor"],
     ["Taille finale", "Final size", "Tamaño final", "Endgröße", "Dimensione finale", "Tamanho final"],
     [
-        "(origine : {w} × {h} px)",
+        "(origine : {w} × {h} px)",
         "(original: {w} × {h} px)",
         "(original: {w} × {h} px)",
         "(Original: {w} × {h} px)",
@@ -124,7 +124,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ],
     ["Enregistrer", "Save", "Guardar", "Speichern", "Salva", "Guardar"],
     [
-        "Image illisible : {e}",
+        "Image illisible : {e}",
         "Image can't be read: {e}",
         "Imagen ilegible: {e}",
         "Bild nicht lesbar: {e}",
@@ -132,7 +132,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Imagem ilegível: {e}",
     ],
     [
-        "Image non enregistrée : {e}",
+        "Image non enregistrée : {e}",
         "Image not saved: {e}",
         "No se guardó la imagen: {e}",
         "Bild nicht gespeichert: {e}",
@@ -148,7 +148,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Imagem guardada ({w} × {h} px)",
     ],
     [
-        "[Image : {name}]",
+        "[Image : {name}]",
         "[Image: {name}]",
         "[Imagen: {name}]",
         "[Bild: {name}]",

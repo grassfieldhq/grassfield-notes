@@ -401,7 +401,7 @@ impl Filter {
             Filter::Pinned => crate::i18n::tr("Épinglées").into(),
             Filter::Untagged => crate::i18n::tr("Sans tag").into(),
             Filter::Todo => crate::i18n::tr("À faire").into(),
-            Filter::Today => crate::i18n::tr("Aujourd'hui").into(),
+            Filter::Today => crate::i18n::tr("Aujourd’hui").into(),
             Filter::Archive => crate::i18n::tr("Archives").into(),
             Filter::Trash => crate::i18n::tr("Corbeille").into(),
             Filter::Tag(t) => format!("#{t}"),

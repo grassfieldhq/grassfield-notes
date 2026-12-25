@@ -136,9 +136,9 @@ pub(super) fn paint(ui: &egui::Ui, inp: &Input) -> Output {
                     );
                     if hovered && inp.editable {
                         let hint = if *is_sketch {
-                            crate::i18n::tr("Double-clic : modifier le croquis")
+                            crate::i18n::tr("Double-clic : modifier le croquis")
                         } else {
-                            crate::i18n::tr("Double-clic : recadrer / redimensionner")
+                            crate::i18n::tr("Double-clic : recadrer / redimensionner")
                         };
                         let g = painter.layout_no_wrap(hint.to_string(), FontId::proportional(11.5), Color32::WHITE);
                         let br = Rect::from_min_size(

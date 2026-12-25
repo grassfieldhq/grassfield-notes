@@ -231,7 +231,7 @@ impl GrassApp {
         // bottom bar
         let bottom = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 40.0), full.max);
         ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
-            let r = Self::sidebar_row(ui, &t, Symbol::Gear, crate::i18n::tr("Préférences"), None, false, 0.0);
+            let r = Self::sidebar_row(ui, &t, Symbol::Gear, crate::i18n::tr("Réglages"), None, false, 0.0);
             if r.clicked() {
                 self.show_settings = !self.show_settings;
             }

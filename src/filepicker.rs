@@ -183,7 +183,7 @@ impl FilePicker {
                         .collect(),
                     Err(e) => {
                         self.error =
-                            Some(crate::i18n::trf("Dossier illisible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
+                            Some(crate::i18n::trf("Dossier illisible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
                         Vec::new()
                     }
                 };
@@ -256,7 +256,7 @@ impl FilePicker {
                     let hint = match self.purpose {
                         Purpose::Import => crate::i18n::tr("Fichiers .md ou .txt"),
                         Purpose::OpenFile => {
-                            crate::i18n::tr("Le fichier s'ouvre tel quel : vos modifications y sont enregistrées.")
+                            crate::i18n::tr("Le fichier s’ouvre tel quel : vos modifications y sont enregistrées.")
                         }
                         _ => crate::i18n::tr("Images (photos, scans) ou PDF. Le texte sera lu pour la recherche."),
                     };

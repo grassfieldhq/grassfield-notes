@@ -6,7 +6,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Épinglées", "Pinned", "Fijadas", "Angeheftet", "Fissate", "Fixadas"],
     ["Sans tag", "Untagged", "Sin etiqueta", "Ohne Tag", "Senza tag", "Sem etiqueta"],
     ["À faire", "To-do", "Pendientes", "Zu erledigen", "Da fare", "A fazer"],
-    ["Aujourd'hui", "Today", "Hoy", "Heute", "Oggi", "Hoje"],
+    ["Aujourd’hui", "Today", "Hoy", "Heute", "Oggi", "Hoje"],
     ["Archives", "Archive", "Archivo", "Archiv", "Archivio", "Arquivo"],
     ["Corbeille", "Trash", "Papelera", "Papierkorb", "Cestino", "Lixeira"],
     ["TAGS", "TAGS", "ETIQUETAS", "TAGS", "TAG", "ETIQUETAS"],
@@ -42,7 +42,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Passa chiaro / scuro",
         "Alternar claro / escuro",
     ],
-    ["Préférences", "Settings", "Preferencias", "Einstellungen", "Preferenze", "Preferências"],
+    ["Réglages", "Settings", "Preferencias", "Einstellungen", "Preferenze", "Preferências"],
     [
         "Vider la corbeille",
         "Empty trash",
@@ -346,7 +346,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Documentos anexados ({0})",
     ],
     [
-        "clic : ouvrir · clic droit : plus d'options",
+        "clic : ouvrir · clic droit : plus d’options",
         "click: open · right-click: more options",
         "clic: abrir · clic derecho: más opciones",
         "Klick: öffnen · Rechtsklick: weitere Optionen",
@@ -415,7 +415,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Tags", "Tags", "Etiquetas", "Tags", "Tag", "Etiquetas"],
     ["Aucun tag", "No tags", "Sin etiquetas", "Keine Tags", "Nessun tag", "Sem etiquetas"],
     [
-        "Liens vers d'autres notes",
+        "Liens vers d’autres notes",
         "Links to other notes",
         "Enlaces a otras notas",
         "Links zu anderen Notizen",
@@ -442,7 +442,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Aucune", "None", "Ninguna", "Keine", "Nessuna", "Nenhuma"],
     ["Renommer le tag", "Rename tag", "Renombrar etiqueta", "Tag umbenennen", "Rinomina tag", "Renomear etiqueta"],
     [
-        "Nouveau nom pour #{old} :",
+        "Nouveau nom pour #{old} :",
         "New name for #{old}:",
         "Nuevo nombre para #{old}:",
         "Neuer Name für #{old}:",
@@ -460,7 +460,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "#{old} renomeada para #{clean}",
     ],
     [
-        "Vider la corbeille ?",
+        "Vider la corbeille ?",
         "Empty the trash?",
         "¿Vaciar la papelera?",
         "Papierkorb leeren?",
@@ -538,7 +538,7 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Réduire", "Minimize", "Minimizar", "Minimieren", "Riduci a icona", "Minimizar"],
     ["Agrandir", "Zoom", "Ampliar", "Zoomen", "Ingrandisci", "Ampliar"],
     [
-        "Suivre l'apparence du système",
+        "Suivre l’apparence du système",
         "Follow the system's appearance",
         "Seguir la apariencia del sistema",
         "Systemdarstellung übernehmen",
@@ -546,7 +546,7 @@ pub const ROWS: &[[&str; 6]] = &[
         "Seguir a aparência do sistema",
     ],
     [
-        "Le thème Grassfield, clair ou sombre comme le reste de l'ordinateur, avec sa couleur.",
+        "Le thème Grassfield, clair ou sombre comme le reste de l’ordinateur, avec sa couleur.",
         "The Grassfield theme, light or dark like the rest of the computer, in its colour.",
         "El tema Grassfield, claro u oscuro como el resto del ordenador, con su color.",
         "Das Grassfield-Design, hell oder dunkel wie der Rest des Computers, in seiner Farbe.",

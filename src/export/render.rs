@@ -39,7 +39,7 @@ struct Fonts<'a> {
 impl<'a> Fonts<'a> {
     fn load() -> std::io::Result<Fonts<'static>> {
         let (r, b) = doc_fonts();
-        let err = |_| std::io::Error::other(crate::i18n::tr("police introuvable pour l'export"));
+        let err = |_| std::io::Error::other(crate::i18n::tr("police introuvable pour l’export"));
         Ok(Fonts { regular: FontRef::try_from_slice(r).map_err(err)?, bold: FontRef::try_from_slice(b).map_err(err)? })
     }
     fn font(&self, bold: bool) -> &FontRef<'a> {

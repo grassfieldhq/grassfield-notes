@@ -372,7 +372,7 @@ impl GrassApp {
         }
         if let Err(e) = self.lib.save() {
             self.toast = Some((
-                crate::i18n::trf("Échec de l'enregistrement : {e}", &[("e", &e as &dyn std::fmt::Display)]),
+                crate::i18n::trf("Échec de l’enregistrement : {e}", &[("e", &e as &dyn std::fmt::Display)]),
                 0.0,
             ));
         }
@@ -536,7 +536,7 @@ impl GrassApp {
                             self.notify(
                                 ctx,
                                 crate::i18n::trf(
-                                    "Nouvelle note « {title} » créée",
+                                    "Nouvelle note « {title} » créée",
                                     &[("title", &title as &dyn std::fmt::Display)],
                                 ),
                             );
@@ -590,7 +590,7 @@ impl GrassApp {
                     let _ = std::fs::remove_file(model::Library::attachment_dir(id).join(&name));
                     self.notify(
                         ctx,
-                        crate::i18n::trf("« {name} » retiré de la note", &[("name", &name as &dyn std::fmt::Display)]),
+                        crate::i18n::trf("« {name} » retiré de la note", &[("name", &name as &dyn std::fmt::Display)]),
                     );
                     self.mark_dirty(ctx);
                 }
@@ -601,7 +601,7 @@ impl GrassApp {
                                 n.text.push('\n');
                             }
                             n.text.push_str(&crate::i18n::trf(
-                                "\n> Texte de « {name} »\n\n{text}\n",
+                                "\n> Texte de « {name} »\n\n{text}\n",
                                 &[("name", &name as &dyn std::fmt::Display), ("text", &text as &dyn std::fmt::Display)],
                             ));
                             n.modified = now();
@@ -664,7 +664,7 @@ impl GrassApp {
     fn export(&mut self, ctx: &egui::Context, ids: &[u64], format: Format) {
         if self.export_panel.is_some() {
             // never send this export somewhere the user did not choose
-            self.notify(ctx, crate::i18n::tr("Un export attend déjà que vous choisissiez où l'enregistrer."));
+            self.notify(ctx, crate::i18n::tr("Un export attend déjà que vous choisissiez où l’enregistrer."));
             return;
         }
         if self.screenshot.is_none() && crate::portal::available() {
@@ -704,11 +704,11 @@ impl GrassApp {
                     match res {
                         Some(Ok(p)) => self.notify(
                             ctx,
-                            crate::i18n::trf("Exporté : {0}", &[("0", &p.display() as &dyn std::fmt::Display)]),
+                            crate::i18n::trf("Exporté : {0}", &[("0", &p.display() as &dyn std::fmt::Display)]),
                         ),
                         Some(Err(e)) => self.notify(
                             ctx,
-                            crate::i18n::trf("Export impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]),
+                            crate::i18n::trf("Export impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]),
                         ),
                         None => {}
                     }
@@ -742,7 +742,7 @@ impl GrassApp {
         }
         match last_err {
             Some(e) if count == 0 => {
-                self.notify(ctx, crate::i18n::trf("Export impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]))
+                self.notify(ctx, crate::i18n::trf("Export impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]))
             }
             _ => self.notify(
                 ctx,
@@ -809,7 +809,7 @@ impl GrassApp {
                     Err(e) => self.notify(
                         ctx,
                         crate::i18n::trf(
-                            "Impossible de joindre {0} : {e}",
+                            "Impossible de joindre {0} : {e}",
                             &[("0", &p.display() as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)],
                         ),
                     ),
@@ -844,7 +844,7 @@ impl GrassApp {
             }
             self.notify(ctx, msg);
         } else {
-            self.notify(ctx, crate::i18n::tr("Formats acceptés : .md, .txt, images ou PDF"));
+            self.notify(ctx, crate::i18n::tr("Formats acceptés : .md, .txt, images ou PDF"));
         }
     }
 
@@ -881,7 +881,7 @@ impl GrassApp {
             return;
         }
         if self.lib.settings.sync.repo_url.trim().is_empty() {
-            self.sync_status = Some((false, crate::i18n::tr("Indiquez d'abord l'adresse du dépôt GitHub.").into()));
+            self.sync_status = Some((false, crate::i18n::tr("Indiquez d’abord l’adresse du dépôt GitHub.").into()));
             return;
         }
         self.save_now();
@@ -919,18 +919,18 @@ impl GrassApp {
         self.secret_status = Some(match (op, res) {
             (SecretOp::Store, Ok(())) => {
                 s.token_in_keyring = true;
-                (true, crate::i18n::tr("Jeton enregistré dans le trousseau du système").to_string())
+                (true, crate::i18n::tr("Jeton enregistré dans le Coffre du système").to_string())
             }
             (SecretOp::Store, Err(e)) => {
                 s.token_in_keyring = false;
-                (false, crate::i18n::trf("Trousseau du système indisponible ({e}) : le jeton n'est gardé que jusqu'à la fermeture de Grassfield Notes.", &[("e", &e)]))
+                (false, crate::i18n::trf("Coffre du système indisponible ({e}) : le jeton n’est gardé que jusqu’à la fermeture de Grassfield Notes.", &[("e", &e)]))
             }
             (SecretOp::Forget, Ok(())) => {
                 s.token_in_keyring = false;
-                (true, crate::i18n::tr("Jeton retiré du trousseau du système").to_string())
+                (true, crate::i18n::tr("Jeton retiré du Coffre du système").to_string())
             }
             (SecretOp::Forget, Err(e)) => {
-                (false, crate::i18n::trf("Le jeton n'a pas pu être retiré du trousseau du système : {e}", &[("e", &e)]))
+                (false, crate::i18n::trf("Le jeton n’a pas pu être retiré du Coffre du système : {e}", &[("e", &e)]))
             }
         });
         self.mark_dirty(ctx);
@@ -1233,7 +1233,7 @@ impl eframe::App for GrassApp {
                 egui::Panel::top("readonly-banner")
                     .frame(egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.6)).inner_margin(Margin::symmetric(16, 6)))
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(crate::i18n::tr("Grassfield Notes est déjà ouvert dans une autre fenêtre : celle-ci affiche vos notes sans les modifier.")).color(t.text).size(12.5));
+                        ui.label(egui::RichText::new(crate::i18n::tr("Grassfield Notes est déjà ouvert dans une autre fenêtre : celle-ci affiche vos notes sans les modifier.")).color(t.text).size(12.5));
                     });
             }
             // On narrow windows the tag sidebar steps aside so the editor keeps room to write.

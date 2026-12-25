@@ -242,7 +242,7 @@ fn explain(err: &str, url: &str) -> String {
     {
         let host = url.split('@').nth(1).and_then(|h| h.split([':', '/']).next()).unwrap_or("github.com");
         return crate::i18n::trf(
-            "La clé du serveur {host} n'est pas encore connue de cet ordinateur. Ouvrez un terminal, lancez « ssh -T git@{host} », vérifiez que l'empreinte affichée est celle publiée par le service, répondez « yes », puis synchronisez de nouveau.",
+            "La clé du serveur {host} n’est pas encore connue de cet ordinateur. Ouvrez un terminal, lancez « ssh -T git@{host} », vérifiez que l’empreinte affichée est celle publiée par le service, répondez « yes », puis synchronisez de nouveau.",
             &[("host", &host)],
         );
     }
@@ -495,7 +495,7 @@ pub fn merge(
 pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64>) -> Outcome {
     let fail = |m: String| Outcome { ok: false, message: m, merge: None, token: None };
     if settings.repo_url.trim().is_empty() {
-        return fail(crate::i18n::tr("Indiquez d'abord l'adresse du dépôt GitHub.").into());
+        return fail(crate::i18n::tr("Indiquez d’abord l’adresse du dépôt GitHub.").into());
     }
     let mut loaded = None;
     let mut token = settings.token.trim().to_string();
@@ -507,7 +507,7 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
             }
             Err(e) => {
                 return fail(crate::i18n::trf(
-                    "Le jeton n'a pas pu être lu dans le trousseau du système : {e}",
+                    "Le jeton n’a pas pu être lu dans le Coffre du système : {e}",
                     &[("e", &e)],
                 ))
             }
@@ -519,12 +519,12 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
     let auth = match remote_kind(&url) {
         Remote::Https(host) if !token.is_empty() => match TokenFile::create(&token) {
             Ok(file) => Auth { token: token.clone(), host, file: Some(file) },
-            Err(e) => return fail(crate::i18n::trf("Le jeton n'a pas pu être transmis à git : {e}", &[("e", &e)])),
+            Err(e) => return fail(crate::i18n::trf("Le jeton n’a pas pu être transmis à git : {e}", &[("e", &e)])),
         },
         Remote::Https(_) | Remote::Ssh | Remote::Local => Auth { token: String::new(), host: String::new(), file: None },
         Remote::Refused(scheme) => {
             return fail(crate::i18n::trf(
-                "Adresse refusée ({0}://) : seules les adresses https:// et SSH (git@…) sont acceptées, pour que vos notes et votre jeton ne circulent jamais en clair.",
+                "Adresse refusée ({0}://) : seules les adresses https:// et SSH (git@…) sont acceptées, pour que vos notes et votre jeton ne circulent jamais en clair.",
                 &[("0", &scheme)],
             ))
         }
@@ -532,18 +532,18 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
     let branch =
         if settings.branch.trim().is_empty() { "main".to_string() } else { settings.branch.trim().to_string() };
     if !safe_branch(&branch) {
-        return fail(crate::i18n::trf("Nom de branche invalide : {0}", &[("0", &branch)]));
+        return fail(crate::i18n::trf("Nom de branche invalide : {0}", &[("0", &branch)]));
     }
     let dir = repo_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
         return fail(crate::i18n::trf(
-            "Dossier de synchronisation impossible à créer : {e}",
+            "Dossier de synchronisation impossible à créer : {e}",
             &[("e", &e as &dyn std::fmt::Display)],
         ));
     }
     if !dir.join(".git").exists() {
         if let Err(e) = git(&dir, &["init", "-q"], &auth) {
-            return fail(crate::i18n::trf("git init a échoué : {e}", &[("e", &e as &dyn std::fmt::Display)]));
+            return fail(crate::i18n::trf("git init a échoué : {e}", &[("e", &e as &dyn std::fmt::Display)]));
         }
     }
     let _ = git(&dir, &["config", "user.name", "Grassfield Notes"], &auth);
@@ -558,7 +558,7 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
         Ok(_) => {
             if let Err(e) = git(&dir, &["checkout", "-q", "-B", &branch, "FETCH_HEAD"], &auth) {
                 return fail(crate::i18n::trf(
-                    "Lecture du dépôt impossible : {e}",
+                    "Lecture du dépôt impossible : {e}",
                     &[("e", &e as &dyn std::fmt::Display)],
                 ));
             }
@@ -571,7 +571,7 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
         }
         Err(e) => {
             return fail(crate::i18n::trf(
-                "Connexion au dépôt impossible : {0}",
+                "Connexion au dépôt impossible : {0}",
                 &[("0", &explain(&e, &url) as &dyn std::fmt::Display)],
             ))
         }
@@ -583,10 +583,10 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
     bring_in_attachments(&dir, &upserts);
     // rewrite the repository content from the merged notes
     if let Err(e) = write_repo(&dir, &final_notes) {
-        return fail(crate::i18n::trf("Écriture impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
+        return fail(crate::i18n::trf("Écriture impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
     }
     if let Err(e) = git(&dir, &["add", "-A"], &auth) {
-        return fail(crate::i18n::trf("git add a échoué : {e}", &[("e", &e as &dyn std::fmt::Display)]));
+        return fail(crate::i18n::trf("git add a échoué : {e}", &[("e", &e as &dyn std::fmt::Display)]));
     }
     let changed = git(&dir, &["status", "--porcelain"], &auth).map(|s| !s.trim().is_empty()).unwrap_or(true);
     if changed {
@@ -595,21 +595,21 @@ pub(crate) fn run(settings: SyncSettings, notes: Vec<Note>, synced: BTreeSet<u64
             &[("0", &chrono::Local::now().format("%d/%m/%Y %H:%M") as &dyn std::fmt::Display)],
         );
         if let Err(e) = git(&dir, &["commit", "-q", "-m", &msg], &auth) {
-            return fail(crate::i18n::trf("git commit a échoué : {e}", &[("e", &e as &dyn std::fmt::Display)]));
+            return fail(crate::i18n::trf("git commit a échoué : {e}", &[("e", &e as &dyn std::fmt::Display)]));
         }
     }
     if changed || !remote_exists {
         let refspec = format!("HEAD:refs/heads/{branch}");
         if let Err(e) = git(&dir, &["push", "-q", "--", &url, &refspec], &auth) {
             return fail(crate::i18n::trf(
-                "Envoi vers GitHub impossible : {0}",
+                "Envoi vers GitHub impossible : {0}",
                 &[("0", &explain(&e, &url) as &dyn std::fmt::Display)],
             ));
         }
     }
     let base_modified = notes.iter().map(|n| (n.id, n.modified)).collect();
     let message = crate::i18n::trf(
-        "Synchronisé : {0} reçue(s), {1} supprimée(s), {2} note(s) dans le dépôt",
+        "Synchronisé : {0} reçue(s), {1} supprimée(s), {2} note(s) dans le dépôt",
         &[("0", &upserts.len()), ("1", &deletes.len()), ("2", &final_notes.len())],
     );
     Outcome {

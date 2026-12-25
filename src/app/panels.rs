@@ -72,7 +72,7 @@ impl GrassApp {
                 }
             });
             ui.separator();
-            ui.label(egui::RichText::new(crate::i18n::tr("Liens vers d'autres notes")).size(12.5).color(t.muted));
+            ui.label(egui::RichText::new(crate::i18n::tr("Liens vers d’autres notes")).size(12.5).color(t.muted));
             let links = wiki_links(&n.text);
             if links.is_empty() {
                 ui.label(egui::RichText::new(crate::i18n::tr("Aucun lien")).size(12.5).color(t.faint));
@@ -119,7 +119,7 @@ impl GrassApp {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                ui.label(crate::i18n::trf("Nouveau nom pour #{old} :", &[("old", &old as &dyn std::fmt::Display)]));
+                ui.label(crate::i18n::trf("Nouveau nom pour #{old} :", &[("old", &old as &dyn std::fmt::Display)]));
                 let r = ui.text_edit_singleline(&mut new);
                 r.request_focus();
                 if ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -166,7 +166,7 @@ impl GrassApp {
             return;
         }
         let n = self.lib.count(&Filter::Trash);
-        egui::Window::new(crate::i18n::tr("Vider la corbeille ?"))
+        egui::Window::new(crate::i18n::tr("Vider la corbeille ?"))
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -193,18 +193,18 @@ impl GrassApp {
         let t = self.theme();
         let (title, target, note) = match &req {
             OpenRequest::Link(url) => (
-                crate::i18n::tr("Ouvrir ce lien ?"),
+                crate::i18n::tr("Ouvrir ce lien ?"),
                 url.clone(),
-                crate::i18n::tr("Il s'ouvrira dans votre navigateur ou votre messagerie."),
+                crate::i18n::tr("Il s’ouvrira dans votre navigateur ou votre messagerie."),
             ),
             OpenRequest::File(p) => {
                 let note =
                     if p.is_dir() || files::is_markdown(p) || attach::opens_safely(p, crate::safefs::Links::Follow) {
                         crate::i18n::tr("Ce fichier est en dehors du dossier de la note.")
                     } else {
-                        crate::i18n::tr("Ce type de fichier ne s'ouvre jamais directement : son dossier sera affiché.")
+                        crate::i18n::tr("Ce type de fichier ne s’ouvre jamais directement : son dossier sera affiché.")
                     };
-                (crate::i18n::tr("Ouvrir ce fichier ?"), p.display().to_string(), note)
+                (crate::i18n::tr("Ouvrir ce fichier ?"), p.display().to_string(), note)
             }
         };
         let mut go = None;

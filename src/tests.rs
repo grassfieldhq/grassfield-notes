@@ -204,7 +204,7 @@ fn translations_are_complete_and_fill_placeholders() {
     assert!(i18n::missing().is_empty(), "{:?}", i18n::missing());
     assert_eq!(i18n::tr_in(Lang::En, "Corbeille"), "Trash");
     assert_eq!(i18n::trf_in(Lang::En, "{n} note(s) importée(s)", &[("n", &3)]), "3 note(s) imported");
-    assert_eq!(i18n::tr_in(Lang::De, "Préférences"), "Einstellungen");
+    assert_eq!(i18n::tr_in(Lang::De, "Réglages"), "Einstellungen");
     assert_eq!(i18n::tr_in(Lang::Fr, "Corbeille"), "Corbeille");
     // old libraries (no language saved) stay French
     let s: Settings = serde_json::from_str("{\"theme\":0,\"font_size\":16.0,\"line_width\":720.0,\"line_spacing\":1.0,\"sort\":\"Modified\",\"show_previews\":true,\"editor_font\":\"Sans\",\"dim_markup\":true,\"sidebar_width\":230.0}").unwrap();

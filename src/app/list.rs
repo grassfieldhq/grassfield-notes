@@ -59,7 +59,7 @@ impl GrassApp {
             }
         }
         ui.separator();
-        if menu_item(ui, t, Symbol::Gear, crate::i18n::tr("Préférences")).clicked() {
+        if menu_item(ui, t, Symbol::Gear, crate::i18n::tr("Réglages")).clicked() {
             self.show_settings = true;
             ui.close();
         }

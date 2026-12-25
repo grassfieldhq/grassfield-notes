@@ -443,7 +443,7 @@ impl GrassApp {
                 crate::i18n::tr("Image trop grande pour être collée (20 000 px de côté et 64 Mo au plus)"),
             ),
             Err(e) => self
-                .notify(ctx, crate::i18n::trf("Image non enregistrée : {e}", &[("e", &e as &dyn std::fmt::Display)])),
+                .notify(ctx, crate::i18n::trf("Image non enregistrée : {e}", &[("e", &e as &dyn std::fmt::Display)])),
         }
     }
 }
