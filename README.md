@@ -19,13 +19,14 @@ Write in Markdown and see it styled as you type, organise notes with `#tags`, dr
 - **Live Markdown**: headings, **bold**, *italic*, ~~strikethrough~~, ==highlight==, `inline code`, code blocks, quotes, bulleted and numbered lists, dividers and links, all styled as you type. The Markdown symbols fade into the background, so the text stays readable.
 - **To-do lists**: `- [ ]` items become real checkboxes you can click (or toggle with `Ctrl+Enter`).
 - **Note links**: `[[Another note]]` links notes together. `Ctrl+click` opens the note, or creates it if it doesn't exist. The info panel lists backlinks.
+- **Tables**: a Markdown table's columns stand in line as you type, `Tab` goes from cell to cell (and adds a row after the last one), and a button inserts one. Every export writes it as a real table.
 - **Formatting toolbar** and keyboard shortcuts for everything. On narrow windows the toolbar shrinks to fit.
 - **Focus mode** hides the side columns.
 
 ### Organising
 - **Tags** anywhere in the text (`#ideas`, nested `#work/projects`), shown as a tree in the sidebar. Tags can be renamed or removed across all notes in one go.
 - Smart sections: **Pinned**, **To-do** (notes with open tasks), **Today**, **Untagged**, **Archive** and **Trash**.
-- **Search** by words or `#tag`, including the text found inside scanned images and PDFs.
+- **Search** by words or `#tag`, without minding accents or capitals (`elodie` finds *Élodie*), including the text found inside scanned images and PDFs.
 - Sort by date modified, date created or title.
 
 ### Pictures, sketches and documents
@@ -40,7 +41,7 @@ Write in Markdown and see it styled as you type, organise notes with `#tags`, dr
 - *Add to my notes* copies the file, and its pictures, into your notebook.
 
 ### Export
-Export one note, a list or everything to **TXT, Markdown, TextBundle, RTF, PDF, JPG, HTML, DOCX and ePub**. PDF, JPG, HTML, ePub and TextBundle include your pictures. PDF output embeds fonts, so accents and symbols print correctly.
+Export one note, a list or everything to **TXT, Markdown, TextBundle, RTF, PDF, JPG, HTML, DOCX and ePub**. PDF, JPG, HTML, ePub and TextBundle include your pictures. PDF output embeds fonts, so accents and symbols print correctly. **Print** a note with `Ctrl+P`: it goes to the system's Print panel.
 
 ### Sync with GitHub
 Keep your notes in **your own private GitHub repository** (or any git remote). Each note is a plain Markdown file, so your notebook stays readable and portable. When a note changes on two computers, the newest edit wins. Sync runs in the background, on demand or automatically every 10 minutes.
@@ -113,6 +114,7 @@ On **Windows**, install [Git for Windows](https://git-scm.com/download/win), Tes
 | `Ctrl+F` | Search |
 | `Ctrl+O` | Open a Markdown file |
 | `Ctrl+S` / `Ctrl+W` | Save / close the open Markdown file |
+| `Ctrl+P` | Print the note or the file shown |
 | `Ctrl+B` / `Ctrl+I` | Bold / italic |
 | `Ctrl+Shift+X` / `Ctrl+Shift+H` | Strikethrough / highlight |
 | `Ctrl+K` | Link to a note `[[…]]` |
@@ -143,7 +145,7 @@ The token is kept in your system keyring (the Secret Service on Linux, the Keych
 | macOS | `~/Library/Application Support/grassfield-notes/` |
 | Windows | `%APPDATA%\grassfield-notes\` |
 
-The folder holds `library.json` (notes and settings), `attachments/` (pictures, sketches, scans) and `sync-repo/` (the local copy used for GitHub sync). It is private to your user account. Set the `GRASSFIELD_DATA` environment variable to a path like `/path/to/library.json` to use another location.
+The folder holds `library.json` (notes and settings), `attachments/` (pictures, sketches, scans), `copies/` (the notes as they were on each of the last three days you opened them) and `sync-repo/` (the local copy used for GitHub sync). It is private to your user account. Set the `GRASSFIELD_DATA` environment variable to a path like `/path/to/library.json` to use another location.
 
 Open, attach and export use your desktop's own Open and Save panels (through the XDG desktop portal on Linux). Without a portal, a built-in chooser is used and exports go to `~/Documents/Grassfield Notes/`.
 

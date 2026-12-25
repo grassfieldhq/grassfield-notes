@@ -55,12 +55,14 @@ Please update the pictures in `docs/screenshots/` if your change alters the look
 src/
   main.rs          start-up, fonts, command line (--screenshot, files to open)
   model.rs         notes, tags, filters, settings, saving library.json
+  rescue.rs        reading library.json, its daily copies, and what to do when it cannot be read
+  table.rs         Markdown tables: reading, the Tab key, laying out
   markdown.rs      live Markdown styling for the editor, HTML export
   theme.rs         the 30 themes (Grassfield's two follow the desktop)
   system.rs        the desktop's appearance (Settings portal)
   menubar.rs       the menus in the desktop's menu bar
   symbols/         the icons, made from assets/symbols by tools/symbols.py
-  i18n.rs          languages; i18n_a/b/c/d.rs hold the translation tables
+  i18n.rs          languages; i18n_a … i18n_e.rs hold the translation tables
   attach.rs        attachments, text reading (tesseract / pdftotext), thumbnails
   sketch.rs        sketch data, drawing into PNG
   export.rs        TXT, Markdown, TextBundle, RTF, DOCX, ePub (+ a small ZIP writer)
@@ -82,12 +84,15 @@ A few design notes:
 - **Editor**: notes are edited in an egui `TextEdit` with a custom layouter (`markdown::layout_job`). Checkboxes, quote bars, rules and inline pictures are drawn on top of the text in `app/overlay.rs`, so the stored text is always plain Markdown.
 - **Pictures inline**: a line `![](file)` gets a tall, transparent row in the layout, and the image is painted over it.
 - **Background work**: OCR, PDF text extraction and git sync run on threads, and results come back through channels. Never block the UI thread on the network or on external programs.
-- **Saving**: the library is written to a temporary file, then renamed into place, about one second after the last change. Only one window owns the library (`instance.lock`).
+- **Saving**: the library is written to a temporary file, then renamed into place, about one second after the last change. A save that fails is tried again, and said. Only one window owns the library (`instance.lock`).
+- **Reading**: a library that is there and cannot be read is never "no library" (`rescue.rs`): nothing is saved until the person has answered, and the file is put aside, never written over. The same goes for a sketch, for a file another window sent, and for a note of the repository.
 
 ## Translations
-All interface text is written in French in the code and wrapped in `crate::i18n::tr("…")` (or `trf("… {name} …", &[("name", &value)])` for text with values). Translations live in `src/i18n_a.rs` … `src/i18n_d.rs` as rows of `[fr, en, es, de, it, pt]`.
+All interface text is written in French in the code and wrapped in `crate::i18n::tr("…")` (or `trf("… {name} …", &[("name", &value)])` for text with values). Translations live in `src/i18n_a.rs` … `src/i18n_e.rs` as rows of `[fr, en, es, de, it, pt]`.
 
 - **To fix a translation**: edit the matching row.
+- **Counts**: a text about several things has two forms, `trn(n, "{n} note", "{n} notes", …)`: never "note(s)".
+- **French typography**: `’` for the apostrophe, and a no-break space (U+00A0) before `: ; ? ! »` and after `«`; a test checks it.
 - **To add text**: wrap it with `tr`/`trf` and add a row with all six columns. Keep `{placeholders}` identical in every column.
 - **To add a language**: add a variant to `Lang` in `i18n.rs` (with `native_name`, `code` and `ocr_code`), add it to `ALL`, then add a column to every row. The test `translations_are_complete_and_fill_placeholders` fails if a cell is missing.
 

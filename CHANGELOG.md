@@ -18,7 +18,12 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - Renaming tags with letters such as "İ" no longer crashes; note ids can no longer overflow.
 - Re-audit of 2026-11-09: the token is only used with `https://` repositories (plain `http://` and other schemes are refused) and reaches git's askpass helper through a private file, never git's environment; sketch data is bounded; a keystroke only restyles its own line (styling stops at 512 KiB); saves keep the owner, group, attributes and ACLs, or write in place after a backup; only a data folder the app created is made private; exports keep the name chosen in the Save panel; the portal has a timeout.
 
+- A synced note whose file cannot be read is not taken for a deleted one: it is deleted nowhere, and the file stays in the repository. A `README.md` or a file put in the repository by hand stays too.
+- Releases: only the job that publishes may write to the repository, every action is pinned to a commit, and each program carries a signed statement of its origin. `cargo audit` runs with every change; `serde_json` 1.0.157.
+
 ### Changed
+- French says *Réglages* and *Coffre* (the system's vault for passwords; in Grassfield, *Coffre* and *Vault* alone), with typographic apostrophes and spaces; counts are written "1 note", "3 notes".
+- The time is written with AM and PM where the rest of the screen writes it so (Grassfield's clock setting, else the computer's region).
 - **The window takes Grassfield's form.** Two new themes, Grassfield light and Grassfield dark, are the default: they follow the desktop's appearance, and in a Grassfield session its accent colour and contrast (XDG Settings portal). A library still on the first theme, the former default, follows too; a theme you chose is kept. The 28 other themes stay in *Settings → Appearance*.
 - Inter for the interface and Fraunces for the titles, from the system's fonts (none ships with the app); the former fonts are the fallback.
 - One bar at the top of the window. In a Grassfield session the app draws it, with the window's buttons in Grassfield's capsule; elsewhere the desktop's title bar stays.
@@ -26,6 +31,10 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - A new app icon, a notebook on red earth. The former one stays in *Settings → App icon* ("Prairie").
 
 ### Added
+- Tables: columns in line in the editor, `Tab` from cell to cell, *Insert a table*, and real tables in every export.
+- *Print…* (`Ctrl+P`), through the system's Print panel.
+- A copy of the notes for each of the last three days they were opened.
+- Screen readers read the window: its buttons, its list and what is typed.
 - The app's menus in the desktop's menu bar (Grassfield, KDE): File, Edit, Format, Note and View, with their shortcuts and ticks.
 - Every row and button has a name for screen readers, and a ring shows what the keyboard is on.
 - The desktop's own Open and Save panels (XDG desktop portal), with the built-in chooser as a fallback.
@@ -36,6 +45,12 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - `--version` and `--write-icon <file.png>` command-line options.
 
 ### Fixed
+- **Notes that cannot be read are never replaced.** A damaged or unreadable `library.json` gave way to the sample notes, without a word. Now the app says it, saves nothing, and gets back every note that can be read, in the file and in the last good copy; the file is kept.
+- A change that cannot be saved (a full disk) is no longer forgotten: it is tried again, said at the top of the window, and before it closes.
+- A sketch whose data is damaged no longer opens as an empty page over its picture; a picture edited into another format never takes the name of another one.
+- A second window shows your notes, read only, as it says (it showed the sample notes).
+- Search finds accented words typed without accents, and the other way round.
+- A click in the blank under or beside a note's text writes there.
 - Opening links, attachments, images and folders did nothing on every system. They now open with the system's default app.
 - Windows: running git, tesseract or pdftotext no longer flashes a console window.
 - Markdown files with Windows line endings keep them when saved.
