@@ -324,20 +324,23 @@ impl GrassApp {
         );
         let s = &mut self.lib.settings.sync;
         egui::Grid::new("prefs-sync").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
-            ui.label(crate::i18n::tr("Adresse du dépôt"));
+            let label = ui.label(crate::i18n::tr("Adresse du dépôt")).id;
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut s.repo_url)
                         .hint_text(crate::i18n::tr("https://github.com/nom/mes-notes.git"))
                         .desired_width(420.0),
                 )
+                .labelled_by(label)
                 .changed();
             ui.end_row();
-            ui.label(crate::i18n::tr("Branche"));
-            changed |=
-                ui.add(egui::TextEdit::singleline(&mut s.branch).hint_text("main").desired_width(160.0)).changed();
+            let label = ui.label(crate::i18n::tr("Branche")).id;
+            changed |= ui
+                .add(egui::TextEdit::singleline(&mut s.branch).hint_text("main").desired_width(160.0))
+                .labelled_by(label)
+                .changed();
             ui.end_row();
-            ui.label(crate::i18n::tr("Jeton d’accès"));
+            let label = ui.label(crate::i18n::tr("Jeton d’accès")).id;
             ui.horizontal(|ui| {
                 // the token goes to the system keyring when the field is left, never to the notes folder
                 let hint = if s.token_in_keyring {
@@ -345,12 +348,14 @@ impl GrassApp {
                 } else {
                     crate::i18n::tr("ghp_… (facultatif avec SSH)")
                 };
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.token_input)
-                        .password(true)
-                        .hint_text(hint)
-                        .desired_width(420.0),
-                );
+                let r = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.token_input)
+                            .password(true)
+                            .hint_text(hint)
+                            .desired_width(420.0),
+                    )
+                    .labelled_by(label);
                 if r.lost_focus() && !self.token_input.trim().is_empty() {
                     store_token = Some(std::mem::take(&mut self.token_input).trim().to_string());
                 }

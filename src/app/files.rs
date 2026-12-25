@@ -1,7 +1,7 @@
 //! Standalone Markdown files: open any .md on the computer, read it, edit it in place.
 
 use super::*;
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, trf, trn};
 use crate::symbols::Symbol;
 use std::path::Path;
 use std::time::SystemTime;
@@ -963,6 +963,7 @@ impl GrassApp {
                         .show(ui)
                 };
                 let resp = out.response.response.clone();
+                textedit::name_field(ui.ctx(), editor_id, tr("Texte du fichier"));
                 if resp.changed() {
                     edited = true;
                 }

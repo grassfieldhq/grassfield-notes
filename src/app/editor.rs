@@ -368,13 +368,11 @@ impl GrassApp {
                 ui.horizontal(|ui| {
                     let mins = ((words as f32) / 200.0).ceil().max(1.0) as usize;
                     ui.label(
-                        egui::RichText::new(crate::i18n::trf(
-                            "{words} mots · {chars} caractères · {mins} min de lecture",
-                            &[
-                                ("words", &words as &dyn std::fmt::Display),
-                                ("chars", &chars as &dyn std::fmt::Display),
-                                ("mins", &mins as &dyn std::fmt::Display),
-                            ],
+                        egui::RichText::new(format!(
+                            "{} · {} · {}",
+                            crate::i18n::trn(words, "{n} mot", "{n} mots", &[]),
+                            crate::i18n::trn(chars, "{n} caractère", "{n} caractères", &[]),
+                            crate::i18n::trf("{mins} min de lecture", &[("mins", &mins)]),
                         ))
                         .size(11.5)
                         .color(t.muted),
@@ -564,6 +562,7 @@ impl GrassApp {
                         .show(ui)
                 };
                 let resp = out.response.response.clone();
+                textedit::name_field(&ctx, editor_id, crate::i18n::tr("Texte de la note"));
                 if focus_editor {
                     resp.request_focus();
                 }

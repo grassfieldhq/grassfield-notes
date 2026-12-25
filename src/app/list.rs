@@ -133,6 +133,7 @@ impl GrassApp {
                     .min_size(Vec2::new(inner.width(), inner.height()))
                     .desired_width(inner.width()),
             );
+            textedit::name_field(ui.ctx(), id, crate::i18n::tr("Rechercher"));
             if self.focus_search {
                 resp.request_focus();
                 self.focus_search = false;
@@ -363,7 +364,6 @@ impl GrassApp {
                 }
             }
         });
-        ui.separator();
         let mut item = |ui: &mut egui::Ui, symbol, label, action| {
             if menu_item(ui, t, symbol, label).clicked() {
                 actions.push(action);

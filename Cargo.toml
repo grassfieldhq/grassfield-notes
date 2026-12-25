@@ -19,7 +19,7 @@ path = "src/main.rs"
 # "clipboard" is the system clipboard (smithay-clipboard on Wayland, arboard elsewhere). Without it egui-winit falls
 # back to a clipboard private to this process: nothing copied here reaches another app, and nothing copied elsewhere
 # can be pasted here.
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard"] }
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard", "accesskit"] }
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,8 +38,8 @@ libc = "0.2"
 # the system keyring that holds the GitHub token
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
-# the system's Open and Save panels and its look (XDG desktop portal), on the same D-Bus stack
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "settings"] }
+# the system's Open, Save and Print panels and its look (XDG desktop portal), on the same D-Bus stack
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "print", "settings"] }
 # the app's menus in the desktop's menu bar (already built for ashpd: same version and features)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 async-io = "2"
