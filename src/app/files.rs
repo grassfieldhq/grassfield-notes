@@ -873,6 +873,7 @@ impl GrassApp {
             font: settings.editor_font,
             dim_markup: settings.dim_markup,
             spacing: settings.line_spacing,
+            letter: markdown::letter_width(&ctx, settings.font_size),
         };
         let mut open_pic: Option<String> = None;
         let mut clicked_box: Option<usize> = None;
@@ -880,7 +881,17 @@ impl GrassApp {
         let mut edited = false;
         let f = &mut self.files[i];
         let editor_id = Id::unique(("file-editor", f.uid));
+        // Tab goes from cell to cell in a table
+        if !reading {
+            if let Some((at, _)) = textedit::saved_selection(&ctx, editor_id) {
+                if textedit::table_tab(&ctx, editor_id, &mut f.text, at).is_some() {
+                    edited = true;
+                }
+            }
+        }
+        let view = ui.available_height();
         egui::ScrollArea::vertical().id_salt(("file-scroll", f.uid)).auto_shrink([false, false]).show(ui, |ui| {
+            let blank = ui.interact(ui.clip_rect(), editor_id.with("blank"), Sense::CLICK);
             let avail = ui.available_width();
             let pad = if avail < 520.0 { 16.0 } else { 40.0 };
             let w = settings.line_width.min(avail - 2.0 * pad).max(120.0);

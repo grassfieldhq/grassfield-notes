@@ -166,6 +166,11 @@ impl GrassApp {
                 (Icon(Symbol::Link), tr("Lien vers une note [[…]] (Ctrl+K)"), tr("Lien vers une note")),
                 (Icon(Symbol::Divider), tr("Séparateur"), tr("Séparateur")),
                 (Icon(Symbol::NumberSign), tr("Ajouter un tag"), tr("Ajouter un tag")),
+                (
+                    Icon(Symbol::Table),
+                    tr("Insérer un tableau (Tab pour passer à la case suivante)"),
+                    tr("Insérer un tableau"),
+                ),
             ],
         ]
     }
@@ -185,8 +190,24 @@ impl GrassApp {
             10 => self.line_prefix("> "),
             11 => self.wrap_selection("[[", "]]", crate::i18n::tr("Titre de la note")),
             12 => self.insert_text("\n---\n"),
-            _ => self.wrap_selection("#", "", crate::i18n::tr("tag")),
+            13 => self.wrap_selection("#", "", crate::i18n::tr("tag")),
+            _ => self.insert_table(),
         }
+    }
+
+    /// A small table after the line of the caret, its first head selected.
+    fn insert_table(&mut self) {
+        let Some(id) = self.selected else { return };
+        let at = self.cursor;
+        let Some(note) = self.lib.get_mut(id) else { return };
+        let caret = at.map_or(usize::MAX, |(_, b)| b);
+        let heads = [1, 2].map(|n| crate::i18n::trf("Colonne {n}", &[("n", &n)]));
+        let edit = crate::table::insert(&note.text, caret, &[&heads[0], &heads[1]]);
+        note.text.replace_range(edit.range, &edit.insert);
+        note.modified = now();
+        self.pending_cursor = Some(edit.select);
+        self.focus_editor = true;
+        self.dirty = true;
     }
 
     fn editor_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -397,6 +418,7 @@ impl GrassApp {
             font: settings.editor_font,
             dim_markup: settings.dim_markup,
             spacing: settings.line_spacing,
+            letter: markdown::letter_width(&ctx, settings.font_size),
         };
         let editor_id = Id::unique(("note-editor", id));
         if let Some((a, b)) = self.pending_cursor.take() {
@@ -421,6 +443,16 @@ impl GrassApp {
                 if let Some(text) = self.lib.get(id).map(|n| n.text.clone()) {
                     let (a, _) = self.current_range(&text);
                     toggle_line_at = Some(Self::char_to_byte(&text, a));
+                }
+            }
+            // Tab goes from cell to cell in a table
+            if let Some((at, _)) = self.cursor {
+                if let Some(note) = self.lib.get_mut(id) {
+                    if let Some(cell) = textedit::table_tab(&ctx, editor_id, &mut note.text, at) {
+                        note.modified = now();
+                        self.cursor = Some(cell);
+                        self.mark_dirty(&ctx);
+                    }
                 }
             }
             // Return on a list line continues the list (or ends it on an empty item); Shift+Return stays a plain new line.

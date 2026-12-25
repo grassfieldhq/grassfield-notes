@@ -2,6 +2,7 @@
 
 use crate::markdown;
 use crate::model::{strip_markdown_line, Library, Note};
+use crate::table::{Align, Table};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -75,6 +76,7 @@ pub enum Block {
     Blank,
     /// a picture line `![](file)`
     Image(String),
+    Table(crate::table::Table),
 }
 
 /// Remove inline Markdown markers, keeping the words.
@@ -105,7 +107,10 @@ pub fn strip_inline(s: &str) -> String {
 pub fn blocks(text: &str) -> Vec<Block> {
     let mut out = Vec::new();
     let mut in_code = false;
-    for line in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        i += 1;
         let t = line.trim_start();
         if t.starts_with("```") {
             in_code = !in_code;
@@ -113,6 +118,11 @@ pub fn blocks(text: &str) -> Vec<Block> {
         }
         if in_code {
             out.push(Block::Code(line.to_string()));
+            continue;
+        }
+        if let Some((table, n)) = crate::table::at(&lines, i - 1) {
+            out.push(Block::Table(table));
+            i += n - 1;
             continue;
         }
         let hashes = t.chars().take_while(|c| *c == '#').count();
@@ -203,8 +213,7 @@ pub fn export_note_at(note: &Note, format: Format, path: &Path, pics: &Path) -> 
     let title = note.title();
     match format {
         Format::Txt => {
-            let txt: Vec<String> = note.text.lines().map(strip_markdown_line).collect();
-            std::fs::write(&path, txt.join("\n"))?;
+            std::fs::write(&path, plain_text(&note.text))?;
         }
         Format::Markdown => std::fs::write(&path, &note.text)?,
         Format::Html => std::fs::write(&path, markdown::to_html(&title, &note.text, Some(pics)))?,
@@ -216,6 +225,39 @@ pub fn export_note_at(note: &Note, format: Format, path: &Path, pics: &Path) -> 
         Format::Jpg => render::jpg(&note.text, &path, pics)?,
     }
     Ok(path)
+}
+
+/// The note without its Markdown, its tables in columns.
+fn plain_text(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::with_capacity(lines.len());
+    let (mut i, mut in_code) = (0, false);
+    while let Some(line) = lines.get(i) {
+        in_code ^= line.trim_start().starts_with("```");
+        match crate::table::at(&lines, i).filter(|_| !in_code) {
+            Some((table, n)) => {
+                out.push(table.to_text());
+                i += n;
+            }
+            None => {
+                out.push(strip_markdown_line(line));
+                i += 1;
+            }
+        }
+    }
+    out.join("\n")
+}
+
+/// The PDF of a note, for the printer: in a private folder of this program, under the
+/// note's name (a print queue shows it).
+pub fn print_copy(note: &Note, pics: &Path) -> std::io::Result<PathBuf> {
+    let dir = Library::data_dir().join("print");
+    // (the copies of earlier prints are no longer read by anyone)
+    crate::safefs::remove_any(&dir)?;
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    export_note_with(note, Format::Pdf, &dir, pics)
 }
 
 fn textbundle(note: &Note, path: &Path) -> std::io::Result<()> {
@@ -297,11 +339,42 @@ pub fn rtf(text: &str) -> String {
             Block::Rule => "\\pard\\brdrb\\brdrs\\brdrw10\\brsp20 \\par\\pard".to_string(),
             Block::Blank => "\\par".to_string(),
             Block::Image(n) => format!("{{\\i {}}}\\par", rtf_text(&image_placeholder(&n))),
+            Block::Table(t) => rtf_table(&t),
         };
         out.push_str(&line);
         out.push('\n');
     }
     out.push('}');
+    out
+}
+
+/// The width of an RTF page's text, in twentieths of a point.
+const RTF_WIDTH: usize = 9000;
+
+fn rtf_table(t: &Table) -> String {
+    let columns = t.align.len();
+    let line = "\\brdrs\\brdrw10";
+    let edges: String = (1..=columns)
+        .map(|k| {
+            format!("\\clbrdrt{line}\\clbrdrl{line}\\clbrdrb{line}\\clbrdrr{line}\\cellx{}", RTF_WIDTH * k / columns)
+        })
+        .collect();
+    let mut out = String::new();
+    for (n, row) in t.rows.iter().enumerate() {
+        out.push_str(&format!("\\trowd\\trgaph108{edges}\n"));
+        for (cell, align) in row.iter().zip(&t.align) {
+            let side = match align {
+                Align::Left => "\\ql",
+                Align::Center => "\\qc",
+                Align::Right => "\\qr",
+            };
+            let words = rtf_text(&Table::words(cell));
+            let words = if n == 0 { format!("{{\\b {words}}}") } else { words };
+            out.push_str(&format!("\\pard\\intbl{side} {words}\\cell"));
+        }
+        out.push_str("\\row\n");
+    }
+    out.push_str("\\pard");
     out
 }
 
@@ -366,6 +439,60 @@ fn docx_run(text: &str, props: &str) -> String {
     format!("<w:r><w:rPr>{props}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>", xml(text))
 }
 
+/// The width of a page's text in a Word document (A4, margins of 1134), in twentieths of a point.
+const DOCX_WIDTH: usize = 11906 - 2 * 1134;
+
+fn docx_table(t: &Table) -> String {
+    let edge = |name: &str| format!("<w:{name} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"BBBBBB\"/>");
+    let edges: String = ["top", "left", "bottom", "right", "insideH", "insideV"].map(edge).concat();
+    let width = DOCX_WIDTH / t.align.len();
+    let grid = format!("<w:gridCol w:w=\"{width}\"/>").repeat(t.align.len());
+    let mut out = format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>{edges}</w:tblBorders></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"
+    );
+    for (n, row) in t.rows.iter().enumerate() {
+        out.push_str(if n == 0 { "<w:tr><w:trPr><w:tblHeader/></w:trPr>" } else { "<w:tr>" });
+        for (cell, align) in row.iter().zip(&t.align) {
+            let side = match align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+            };
+            let run = docx_run(&Table::words(cell), if n == 0 { "<w:b/>" } else { "" });
+            out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:jc w:val=\"{side}\"/></w:pPr>{run}</w:p></w:tc>"));
+        }
+        out.push_str("</w:tr>");
+    }
+    // (Word needs a paragraph after a table)
+    out.push_str("</w:tbl><w:p/>");
+    out
+}
+
+/// A table of a web page or a book; `cell` writes the content of one.
+pub fn html_table(t: &Table, cell: impl Fn(&str) -> String) -> String {
+    let row = |n: usize, tag: &str| {
+        let cells: String = t.rows[n]
+            .iter()
+            .zip(&t.align)
+            .map(|(c, align)| {
+                let side = match align {
+                    Align::Left => "",
+                    Align::Center => " style=\"text-align:center\"",
+                    Align::Right => " style=\"text-align:right\"",
+                };
+                format!("<{tag}{side}>{}</{tag}>", cell(c))
+            })
+            .collect();
+        format!("<tr>{cells}</tr>\n")
+    };
+    let body: String = (1..t.rows.len()).map(|n| row(n, "td")).collect();
+    let body = if body.is_empty() { body } else { format!("<tbody>\n{body}</tbody>\n") };
+    format!("<table>\n<thead>\n{}</thead>\n{body}</table>", row(0, "th"))
+}
+
+/// How a table looks in a web page and in a book.
+pub const TABLE_STYLE: &str = "table{border-collapse:collapse;margin:1em 0}th,td{border:1px solid #c8cec4;padding:4px 10px;text-align:left}th{background:#f0f2ec}";
+
 pub fn docx(_title: &str, text: &str) -> std::io::Result<Vec<u8>> {
     let mut body = String::new();
     for b in blocks(text) {
@@ -387,6 +514,7 @@ pub fn docx(_title: &str, text: &str) -> std::io::Result<Vec<u8>> {
             Block::Rule => "<w:p><w:pPr><w:pBdr><w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"1\" w:color=\"CCCCCC\"/></w:pBdr></w:pPr></w:p>".to_string(),
             Block::Blank => "<w:p/>".to_string(),
             Block::Image(n) => format!("<w:p>{}</w:p>", docx_run(&image_placeholder(&n), "<w:i/><w:color w:val=\"777777\"/>")),
+            Block::Table(t) => docx_table(&t),
         };
         body.push_str(&p);
     }
@@ -423,6 +551,7 @@ pub fn epub(title: &str, text: &str, id: u64, pics: &Path) -> std::io::Result<Ve
             Block::Code(t) => format!("<pre><code>{}</code></pre>", xml(&t)),
             Block::Rule => "<hr/>".to_string(),
             Block::Blank => String::new(),
+            Block::Table(t) => html_table(&t, |c| xml(&Table::words(c))),
             Block::Image(n) => {
                 // only pictures inside the note's own folder; the stored name and type come
                 // from the picture's content, never from the text
@@ -450,7 +579,7 @@ pub fn epub(title: &str, text: &str, id: u64, pics: &Path) -> std::io::Result<Ve
     }
     let t = xml(title);
     let lang = crate::i18n::lang().code();
-    let chapter = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{lang}\"><head><title>{t}</title></head><body>\n{body}</body></html>\n");
+    let chapter = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{lang}\"><head><title>{t}</title><style>{TABLE_STYLE}</style></head><body>\n{body}</body></html>\n");
     let nav = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>{t}</title></head><body><nav epub:type=\"toc\"><ol><li><a href=\"note.xhtml\">{t}</a></li></ol></nav></body></html>\n");
     let manifest_imgs: String = images
         .iter()

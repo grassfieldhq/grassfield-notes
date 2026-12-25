@@ -2,6 +2,7 @@
 
 use super::{blocks, Block};
 use crate::fonts::doc_fonts;
+use crate::table::{Align, Table};
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -75,6 +76,95 @@ struct Geometry {
     px: f32,
 }
 
+/// The lines `words` takes in a column `room` wide.
+fn wrap(fonts: &Fonts, words: &str, bold: bool, size: f32, room: f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for w in words.split(' ') {
+        let candidate = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+        if !cur.is_empty() && fonts.width(&candidate, bold, size) > room {
+            lines.push(std::mem::take(&mut cur));
+            cur = w.to_string();
+        } else {
+            cur = candidate;
+        }
+    }
+    if !cur.is_empty() || lines.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// The widths of a table's columns: each as wide as its longest cell when all of them fit
+/// in `room`; else the widest ones give way, none under what an even share gives.
+fn column_widths(natural: &[f32], room: f32) -> Vec<f32> {
+    let mut widths = natural.to_vec();
+    let mut open: Vec<usize> = (0..widths.len()).collect();
+    let mut left = room;
+    while !open.is_empty() && open.iter().map(|k| natural[*k]).sum::<f32>() > left {
+        let share = left / open.len() as f32;
+        let (small, large): (Vec<usize>, Vec<usize>) = open.iter().partition(|k| natural[**k] <= share);
+        if small.is_empty() {
+            large.iter().for_each(|k| widths[*k] = share);
+            break;
+        }
+        left -= small.iter().map(|k| natural[*k]).sum::<f32>();
+        open = large;
+    }
+    widths
+}
+
+/// Draw a table from the height `y` down, on new pages when it needs them. Gives the height
+/// where it ends.
+fn table(t: &Table, g: &Geometry, fonts: &Fonts, pages: &mut Vec<Page>, mut y: f32) -> f32 {
+    let (size, pad) = (g.base * 0.95, g.base * 0.45);
+    let line_h = size * 1.4;
+    let words: Vec<Vec<String>> = t.rows.iter().map(|r| r.iter().map(|c| Table::words(c)).collect()).collect();
+    let natural: Vec<f32> = (0..t.align.len())
+        .map(|k| {
+            words.iter().enumerate().map(|(n, r)| fonts.width(&r[k], n == 0, size)).fold(0.0, f32::max)
+                + 2.0 * pad
+                + 0.5
+        })
+        .collect();
+    let widths = column_widths(&natural, g.width - 2.0 * g.margin);
+    let right = g.margin + widths.iter().sum::<f32>();
+    for (n, row) in words.iter().enumerate() {
+        let cells: Vec<Vec<String>> =
+            row.iter().zip(&widths).map(|(c, w)| wrap(fonts, c, n == 0, size, w - 2.0 * pad)).collect();
+        let h = cells.iter().map(Vec::len).max().unwrap_or(1) as f32 * line_h + pad;
+        if g.height.is_some_and(|page| y + h > page - g.margin) {
+            pages.push(Page::default());
+            y = g.margin;
+        }
+        let Some(page) = pages.last_mut() else { return y };
+        let mut x = g.margin;
+        for ((lines, w), align) in cells.iter().zip(&widths).zip(&t.align) {
+            for (i, l) in lines.iter().enumerate() {
+                let free = w - 2.0 * pad - fonts.width(l, n == 0, size);
+                let shift = match align {
+                    Align::Left => 0.0,
+                    Align::Center => free / 2.0,
+                    Align::Right => free,
+                };
+                page.runs.push(Run {
+                    x: x + pad + shift.max(0.0),
+                    y: y + pad * 0.5 + i as f32 * line_h + size * 1.05,
+                    size,
+                    bold: n == 0,
+                    text: l.clone(),
+                    color: [0x22, 0x26, 0x22],
+                    strike: false,
+                });
+            }
+            x += w;
+        }
+        y += h;
+        page.decos.push(Deco::Line { x1: g.margin, x2: right, y });
+    }
+    y
+}
+
 fn layout(text: &str, g: &Geometry, fonts: &Fonts, dir: &Path, images: &mut Vec<image::RgbImage>) -> Vec<Page> {
     let mut pages = vec![Page::default()];
     let mut y = g.margin;
@@ -112,6 +202,10 @@ fn layout(text: &str, g: &Geometry, fonts: &Fonts, dir: &Path, images: &mut Vec<
                 continue;
             }
         }
+        if let Block::Table(t) = &b {
+            y = table(t, g, fonts, &mut pages, y + g.base * 0.3) + g.base * 0.7;
+            continue;
+        }
         let (size, bold, indent, color, before, after) = match &b {
             Block::Heading(l, _) => {
                 let k = match l {
@@ -129,31 +223,17 @@ fn layout(text: &str, g: &Geometry, fonts: &Fonts, dir: &Path, images: &mut Vec<
             Block::Code(_) => (g.base * 0.9, false, g.base * 0.8, [0x44, 0x44, 0x44], 0.0, 0.0),
             Block::Rule => (g.base, false, 0.0, gray, g.base * 0.5, g.base * 0.5),
             Block::Blank => (g.base, false, 0.0, black, 0.0, 0.0),
-            Block::Para(_) => (g.base, false, 0.0, black, 0.0, g.base * 0.35),
+            Block::Para(_) | Block::Table(_) => (g.base, false, 0.0, black, 0.0, g.base * 0.35),
             Block::Image(_) => (g.base, false, 0.0, gray, 0.0, g.base * 0.35),
         };
         let line_h = size * 1.45;
         let words: String = match &b {
             Block::Heading(_, t) | Block::Para(t) | Block::Bullet(t) | Block::Quote(t) | Block::Code(t) => t.clone(),
             Block::Number(_, t) | Block::Todo(_, t) => t.clone(),
-            Block::Rule | Block::Blank => String::new(),
+            Block::Rule | Block::Blank | Block::Table(_) => String::new(),
             Block::Image(n) => super::image_placeholder(n),
         };
-        // wrap
-        let mut lines: Vec<String> = Vec::new();
-        let mut cur = String::new();
-        for w in words.split(' ') {
-            let candidate = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
-            if !cur.is_empty() && fonts.width(&candidate, bold, size) > usable - indent {
-                lines.push(std::mem::take(&mut cur));
-                cur = w.to_string();
-            } else {
-                cur = candidate;
-            }
-        }
-        if !cur.is_empty() || lines.is_empty() {
-            lines.push(cur);
-        }
+        let lines = wrap(fonts, &words, bold, size, usable - indent);
         let block_h = match b {
             Block::Blank => line_h * 0.5,
             Block::Rule => g.base,

@@ -131,6 +131,7 @@ fn menus(l: &Look) -> Vec<(&'static str, Vec<Line>)> {
                 line(tr("Liste de tâches"), "", C::Format(9)).when(l.note),
                 line(tr("Citation"), "", C::Format(10)).when(l.note),
                 line(tr("Lien vers une note"), "Control+K", C::Format(11)).when(l.note),
+                line(tr("Insérer un tableau"), "", C::Format(14)).when(l.note),
             ],
         ),
         (

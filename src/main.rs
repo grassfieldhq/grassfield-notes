@@ -21,6 +21,7 @@ mod sketch;
 mod symbols;
 mod sync;
 mod system;
+mod table;
 #[cfg(test)]
 mod tests;
 mod theme;

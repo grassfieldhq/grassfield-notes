@@ -23,6 +23,10 @@ struct Flags {
     quote: bool,
     done: bool,
     fence: bool,
+    /// in a table: letters of one width, so that its columns stand in line
+    table: bool,
+    /// a table's bars and the line under its head
+    bar: bool,
 }
 
 pub struct MdStyle {
@@ -35,7 +39,17 @@ pub struct MdStyle {
     pub font: EditorFont,
     pub dim_markup: bool,
     pub spacing: f32,
+    /// the width of a letter in a table (see `letter_width`)
+    pub letter: f32,
 }
+
+/// The width of a letter of the fixed font at the size tables have, for a text of `size`.
+pub fn letter_width(ctx: &eframe::egui::Context, size: f32) -> f32 {
+    ctx.fonts_mut(|f| f.glyph_width(&FontId::new(size * CODE_SCALE, FontFamily::Monospace), '0'))
+}
+
+/// The size of the fixed font beside the text's.
+const CODE_SCALE: f32 = 0.92;
 
 pub fn body_family(font: EditorFont) -> FontFamily {
     match font {
@@ -61,13 +75,13 @@ impl MdStyle {
         let scale = if f.heading > 0 { heading_scale(f.heading) } else { 1.0 };
         let size = if f.task {
             self.size * 0.64
-        } else if f.code || f.fence {
-            self.size * 0.92 * scale
+        } else if f.code || f.fence || f.table {
+            self.size * CODE_SCALE * scale
         } else {
             self.size * scale
         };
         // (one width for "[ ]" and "[x]": ticking a task never moves its text)
-        let family = if f.code || f.fence || f.task {
+        let family = if f.code || f.fence || f.task || f.table {
             FontFamily::Monospace
         } else if f.bold || f.heading > 0 {
             FontFamily::Name("bold".into())
@@ -80,7 +94,9 @@ impl MdStyle {
         } else {
             body_family(self.font)
         };
-        let mut color = if f.accent_marker {
+        let mut color = if f.bar {
+            t.faint
+        } else if f.accent_marker {
             t.accent
         } else if f.marker {
             if self.dim_markup {
@@ -417,6 +433,66 @@ impl LineCache {
     }
 }
 
+/// One line of a table: (start, end, flags, room left before it), from its start to its end.
+type Row = Vec<(usize, usize, Flags, f32)>;
+
+/// The lines of a table, each with the room its cells need for the columns to stand in
+/// line. The text itself is not touched.
+fn table_rows(
+    lines: &[&str],
+    align: &[crate::table::Align],
+    style: &MdStyle,
+    cache: &LineCache,
+    next: &mut HashMap<u64, Runs>,
+) -> Vec<Row> {
+    let base = Flags { table: true, ..Default::default() };
+    let rail = Flags { bar: true, ..base };
+    let cuts: Vec<_> = lines.iter().map(|l| crate::table::cut(l)).collect();
+    // each cell's runs, and how many letters of it are seen
+    let mut cells: Vec<Vec<(Runs, usize)>> = Vec::with_capacity(lines.len());
+    for (n, (line, cut)) in lines.iter().zip(&cuts).enumerate() {
+        let of = |c: &std::ops::Range<usize>, next: &mut HashMap<u64, Runs>| {
+            let words = &line[c.clone()];
+            let runs = cache.runs(next, words, if n == 1 { rail } else { base });
+            let seen = |r: &&(usize, usize, Flags)| !(style.hide_markup && r.2.marker && !r.2.accent_marker);
+            let letters = runs.iter().filter(seen).map(|r| words[r.0..r.1].chars().count()).sum();
+            (runs, letters)
+        };
+        cells.push(cut.iter().flat_map(|c| &c.cells).map(|c| of(c, next)).collect());
+    }
+    let widest: Vec<usize> =
+        (0..align.len()).map(|k| cells.iter().filter_map(|r| r.get(k)).map(|c| c.1).max().unwrap_or(0)).collect();
+    let mut out = Vec::with_capacity(lines.len());
+    for (cut, cells) in cuts.iter().zip(&cells) {
+        let mut row: Row = Vec::new();
+        let Some(cut) = cut else {
+            out.push(row);
+            continue;
+        };
+        let mut owed = 0.0;
+        for (k, bar) in cut.bars.iter().enumerate() {
+            row.push((bar.start, bar.end, rail, owed));
+            owed = 0.0;
+            let (Some(place), Some((runs, letters))) = (cut.cells.get(k), cells.get(k)) else { continue };
+            let free = widest.get(k).map_or(0, |w| w - letters.min(w)) as f32 * style.letter;
+            let mut before = match align.get(k) {
+                Some(crate::table::Align::Center) => free / 2.0,
+                Some(crate::table::Align::Right) => free,
+                _ => 0.0,
+            };
+            owed = free - before;
+            if runs.is_empty() {
+                owed = free;
+            }
+            for (a, b, f) in runs.iter() {
+                row.push((place.start + a, place.start + b, *f, std::mem::take(&mut before)));
+            }
+        }
+        out.push(row);
+    }
+    out
+}
+
 /// `layout_job_cached` without a cache (the window always keeps one).
 #[cfg(test)]
 pub fn layout_job(text: &str, style: &MdStyle, wrap_width: f32) -> LayoutJob {
@@ -472,9 +548,36 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
 
     let mut offset = 0;
     let mut in_fence = false;
-    for raw in text.split_inclusive('\n') {
-        let line = raw.strip_suffix('\n').unwrap_or(raw);
+    let all: Vec<&str> = text.split_inclusive('\n').collect();
+    let bare: Vec<&str> = all.iter().map(|l| l.strip_suffix('\n').unwrap_or(l)).collect();
+    // the lines still in the table being styled, and the room to add in each of its cells
+    let mut rows: std::vec::IntoIter<Row> = Vec::new().into_iter();
+    for (k, raw) in all.iter().enumerate() {
+        let line = bare[k];
         let nl = raw.len() - line.len();
+        if rows.len() == 0 && !in_fence {
+            if let Some((table, n)) = crate::table::at(&bare, k) {
+                rows = table_rows(&bare[k..k + n], &table.align, style, cache, &mut next_lines).into_iter();
+            }
+        }
+        if let Some(row) = rows.next() {
+            let mut at = 0;
+            for (start, end, f, room) in row {
+                if room > 0.0 && start < end {
+                    job.sections.push(LayoutSection {
+                        leading_space: room,
+                        byte_range: ByteIndex(offset + start)..ByteIndex(offset + end),
+                        format: style.format(f),
+                    });
+                } else {
+                    push(&mut job, offset + start, offset + end, f);
+                }
+                at = end;
+            }
+            push(&mut job, offset + at, offset + raw.len(), Flags { table: true, ..Default::default() });
+            offset += raw.len();
+            continue;
+        }
         if line.trim_start().starts_with("```") {
             in_fence = !in_fence;
             push(&mut job, offset, offset + raw.len(), Flags { fence: true, marker: true, ..Default::default() });
@@ -594,7 +697,10 @@ pub fn to_html(title: &str, text: &str, dir: Option<&std::path::Path>) -> String
     let mut body = String::new();
     let mut in_list = false;
     let mut in_code = false;
-    for line in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        i += 1;
         let t = line.trim_start();
         if t.starts_with("```") {
             if in_code {
@@ -617,6 +723,12 @@ pub fn to_html(title: &str, text: &str, dir: Option<&std::path::Path>) -> String
         } else if !is_item && in_list {
             body.push_str("</ul>\n");
             in_list = false;
+        }
+        if let Some((table, n)) = crate::table::at(&lines, i - 1) {
+            body.push_str(&crate::export::html_table(&table, |c| inline(&c.replace("\\|", "|"))));
+            body.push('\n');
+            i += n - 1;
+            continue;
         }
         if let Some(name) = image_ref(t) {
             // only pictures inside the note's own folder are embedded
@@ -662,9 +774,10 @@ pub fn to_html(title: &str, text: &str, dir: Option<&std::path::Path>) -> String
         body.push_str("</code></pre>\n");
     }
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title>\n<style>body{{font-family:sans-serif;max-width:720px;margin:40px auto;line-height:1.6;color:#2b2f2a}}blockquote{{border-left:3px solid #4c9a52;margin:0;padding-left:12px;color:#666}}code{{background:#f0f2ec;padding:1px 4px;border-radius:3px}}pre{{background:#f0f2ec;padding:12px;border-radius:6px}}mark{{background:#f4eba5}}</style></head>\n<body>\n{}</body></html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title>\n<style>body{{font-family:sans-serif;max-width:720px;margin:40px auto;line-height:1.6;color:#2b2f2a}}blockquote{{border-left:3px solid #4c9a52;margin:0;padding-left:12px;color:#666}}code{{background:#f0f2ec;padding:1px 4px;border-radius:3px}}pre{{background:#f0f2ec;padding:12px;border-radius:6px}}mark{{background:#f4eba5}}{}</style></head>\n<body>\n{}</body></html>\n",
         crate::i18n::lang().code(),
         esc(title),
+        crate::export::TABLE_STYLE,
         body
     )
 }
@@ -682,6 +795,7 @@ mod tests {
             font: EditorFont::Sans,
             dim_markup: true,
             spacing: 1.0,
+            letter: 8.0,
         }
     }
 
@@ -774,6 +888,54 @@ mod tests {
             .iter()
             .zip(&fresh.sections)
             .all(|(a, b)| a.byte_range == b.byte_range && a.format == b.format));
+    }
+
+    #[test]
+    fn a_tables_columns_stand_in_line() {
+        let text = "avant\n| Poste | Montant |\n|---|--:|\n| Loyer **cher** | 250 |\n| Eau |\naprès | non";
+        let st = style();
+        let job = layout_job(text, &st, 600.0);
+        // the sections cover the text, in order
+        let mut pos = 0;
+        for s in &job.sections {
+            assert_eq!(s.byte_range.start.0, pos);
+            pos = s.byte_range.end.0;
+        }
+        assert_eq!(pos, text.len());
+        // where each bar is, in letters: the same places on each line of the table
+        let places = |line: &str| -> Vec<f32> {
+            let from = text.find(line).unwrap();
+            let mut x = 0.0;
+            let mut found = Vec::new();
+            for s in &job.sections {
+                let (a, b) = (s.byte_range.start.0.max(from), s.byte_range.end.0.min(from + line.len()));
+                if a >= b {
+                    continue;
+                }
+                x += s.leading_space / st.letter;
+                for c in text[a..b].chars() {
+                    if c == '|' {
+                        found.push(x);
+                    }
+                    x += 1.0;
+                }
+            }
+            found
+        };
+        let head = places("| Poste | Montant |");
+        assert_eq!((places("| Loyer **cher** | 250 |"), places("|---|--:|")), (head.clone(), head.clone()));
+        assert_eq!(places("| Eau |"), head[..2]);
+        // (a line after the table is an ordinary one, and a code block has no table)
+        let plain = layout_job("après", &st, 600.0).sections[0].format.clone();
+        assert_eq!(
+            layout_job("```\n| a | b |\n|---|---|\n```", &st, 600.0)
+                .sections
+                .iter()
+                .filter(|s| s.leading_space > 0.0)
+                .count(),
+            0
+        );
+        assert_eq!(plain.font_id.family, FontFamily::Proportional);
     }
 
     #[test]
