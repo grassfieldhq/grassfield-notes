@@ -95,6 +95,8 @@ pub(super) struct Tool<'a> {
     pub tip: &'a str,
     /// what it stands for is on, or its menu is open
     pub on: bool,
+    /// it stands for something that is on or off (a screen reader says which)
+    pub toggles: bool,
     pub enabled: bool,
 }
 
@@ -107,13 +109,13 @@ pub(super) enum Face<'a> {
 
 impl<'a> Tool<'a> {
     pub fn new(symbol: Symbol, tip: &'a str) -> Self {
-        Tool { face: Face::Symbol(symbol), tip, on: false, enabled: true }
+        Tool { face: Face::Symbol(symbol), tip, on: false, toggles: false, enabled: true }
     }
     pub fn text(text: &'a str, tip: &'a str) -> Self {
-        Tool { face: Face::Text(text), tip, on: false, enabled: true }
+        Tool { face: Face::Text(text), tip, on: false, toggles: false, enabled: true }
     }
     pub fn on(self, on: bool) -> Self {
-        Tool { on, ..self }
+        Tool { on, toggles: true, ..self }
     }
     pub fn enabled(self, enabled: bool) -> Self {
         Tool { enabled, ..self }
@@ -161,7 +163,10 @@ pub(super) fn group(ui: &mut egui::Ui, t: &Theme, tools: &[Tool]) -> Vec<egui::R
         );
         let id = ui.scope_id().with(("tool", tool.tip, k));
         let resp = ui.interact(r, id, if tool.enabled { Sense::click() } else { Sense::hover() });
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, tool.enabled, tool.on, tool.tip));
+        resp.widget_info(|| match tool.toggles {
+            true => egui::WidgetInfo::selected(egui::Role::Button, tool.enabled, tool.on, tool.tip),
+            false => egui::WidgetInfo::labeled(egui::Role::Button, tool.enabled, tool.tip),
+        });
         let plate = if tool.on {
             0.14
         } else if !tool.enabled {

@@ -1293,6 +1293,8 @@ impl eframe::App for GrassApp {
         let unanswered = self.damaged.is_some() && self.active_file.is_none();
         crate::i18n::set(self.lib.settings.language.unwrap_or_else(crate::i18n::system));
         self.apply_theme(&ctx);
+        // (the window's name, for a screen reader)
+        ctx.accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label("Grassfield Notes"));
         chrome::resize_edges(&ctx);
         if unanswered {
             // (no command, no key, no dropped file: there is no notebook yet)

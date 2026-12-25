@@ -242,8 +242,10 @@ impl GrassApp {
         if left >= all {
             let mut first = 0;
             for g in &groups {
-                let tools: Vec<Tool> =
-                    g.iter().map(|(face, tip, _)| Tool { face: *face, tip, on: false, enabled: open }).collect();
+                let tools: Vec<Tool> = g
+                    .iter()
+                    .map(|(face, tip, _)| Tool { face: *face, tip, on: false, toggles: false, enabled: open })
+                    .collect();
                 let clicked = chrome::group(ui, &t, &tools).iter().position(|r| r.clicked());
                 picked = picked.or(clicked.map(|k| first + k));
                 first += g.len();
@@ -251,8 +253,10 @@ impl GrassApp {
         } else {
             let flat: Vec<_> = groups.iter().flatten().collect();
             let kept: &[usize] = if left >= chrome::group_width(5) { &KEPT } else { &[] };
-            let mut tools: Vec<Tool> =
-                kept.iter().map(|k| Tool { face: flat[*k].0, tip: flat[*k].1, on: false, enabled: open }).collect();
+            let mut tools: Vec<Tool> = kept
+                .iter()
+                .map(|k| Tool { face: flat[*k].0, tip: flat[*k].1, on: false, toggles: false, enabled: open })
+                .collect();
             tools.push(Tool::text("Aa", crate::i18n::tr("Mise en forme")).enabled(open));
             let answers = chrome::group(ui, &t, &tools);
             picked = answers[..kept.len()].iter().position(|r| r.clicked()).map(|k| kept[k]);
