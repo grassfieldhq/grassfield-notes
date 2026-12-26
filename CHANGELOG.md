@@ -56,6 +56,8 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - Markdown files with Windows line endings keep them when saved.
 - Fonts are found in the standard macOS and Windows font folders, including per-user fonts.
 - macOS: the extra `-psn_…` launch argument is no longer mistaken for a file to open.
+- The desktop entry has a generic name and keywords: « bloc-notes », « notepad »
+  and « texte » find the app.
 
 ## [1.0.0]
 First public release.
