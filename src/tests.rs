@@ -676,6 +676,18 @@ fn an_export_keeps_the_chosen_name() {
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep me");
 }
 
+/// Everything `was` says, `is` says too.
+fn kept(was: &serde_json::Value, is: &serde_json::Value, at: &str) {
+    match was {
+        serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| kept(v, &is[k], &format!("{at}.{k}"))),
+        serde_json::Value::Array(a) => {
+            assert_eq!(a.len(), is.as_array().map_or(0, Vec::len), "{at}");
+            a.iter().enumerate().for_each(|(k, v)| kept(v, &is[k], &format!("{at}[{k}]")));
+        }
+        _ => assert_eq!(was, is, "{at}"),
+    }
+}
+
 /// The libraries written by each version open whole: the notes, their documents and states,
 /// the settings, and what the sync remembers.
 #[test]
@@ -687,7 +699,7 @@ fn libraries_of_every_version_open_whole() {
     for (version, json) in [
         ("1.0.0", include_str!("tests/libraries/1.0.0.json")),
         ("1.1.0", include_str!("tests/libraries/1.1.0.json")),
-        ("before 1.2.0", include_str!("tests/libraries/unreleased.json")),
+        ("1.1.0 in the making", include_str!("tests/libraries/unreleased.json")),
     ] {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -698,16 +710,6 @@ fn libraries_of_every_version_open_whole() {
         lib.save().unwrap();
         let was: serde_json::Value = serde_json::from_str(json).unwrap();
         let is: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        fn kept(was: &serde_json::Value, is: &serde_json::Value, at: &str) {
-            match was {
-                serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| kept(v, &is[k], &format!("{at}.{k}"))),
-                serde_json::Value::Array(a) => {
-                    assert_eq!(a.len(), is.as_array().map_or(0, Vec::len), "{at}");
-                    a.iter().enumerate().for_each(|(k, v)| kept(v, &is[k], &format!("{at}[{k}]")));
-                }
-                _ => assert_eq!(was, is, "{at}"),
-            }
-        }
         kept(&was, &is, version);
         assert!(lib.notes.iter().any(|n| n.pinned) && lib.notes.iter().any(|n| n.trashed), "{version}");
         assert!(lib.notes.iter().any(|n| n.text.contains("Loyer **250**") && n.tags().contains("essai/été")));
@@ -721,6 +723,119 @@ fn libraries_of_every_version_open_whole() {
     }
     std::env::remove_var("GRASSFIELD_DATA");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The whole data folder of the last version people were given (1.0.0, commit 0fcc1fd, in
+/// Grassfield's packages), written by that version: every state of a note, a picture, a PDF
+/// and a sketch, texts that are easy to spoil, and no setting left at its default. It opens,
+/// is saved and opens again, and nothing in it is lost, moved or changed.
+#[test]
+fn the_folder_of_the_last_published_version_opens_whole() {
+    use std::path::{Path, PathBuf};
+    fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = std::collections::BTreeMap::new();
+        let mut left = vec![dir.to_path_buf()];
+        while let Some(d) = left.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten().map(|e| e.path()) {
+                if e.is_dir() {
+                    left.push(e);
+                } else {
+                    all.insert(e.strip_prefix(dir).unwrap().to_path_buf(), std::fs::read(&e).unwrap());
+                }
+            }
+        }
+        all
+    }
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-published-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let was = files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/tests/libraries/published"));
+    for (name, bytes) in &was {
+        std::fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(name), bytes).unwrap();
+    }
+    std::env::set_var("GRASSFIELD_DATA", dir.join("library.json"));
+    let library = Path::new("library.json");
+    let json: serde_json::Value = serde_json::from_slice(&was[library]).unwrap();
+
+    let open = || match Library::load() {
+        Loaded::Ready(lib) => lib,
+        _ => panic!("not read"),
+    };
+    let mut lib = open();
+    assert!(files(&dir) == was, "the folder was changed by reading it");
+    // what the file says is what the app holds, note by note
+    let notes = json["notes"].as_array().unwrap();
+    assert_eq!((notes.len(), lib.notes.len()), (11, 11));
+    for (n, j) in lib.notes.iter().zip(notes) {
+        assert_eq!((n.id, n.text.as_str()), (j["id"].as_u64().unwrap(), j["text"].as_str().unwrap()));
+        assert_eq!((Some(n.created), Some(n.modified)), (j["created"].as_i64(), j["modified"].as_i64()), "{}", n.id);
+        let state = |k: &str| j[k].as_bool().unwrap();
+        assert_eq!((n.pinned, n.archived, n.trashed), (state("pinned"), state("archived"), state("trashed")));
+        assert_eq!(n.attachments.len(), j["attachments"].as_array().unwrap().len());
+    }
+    let count = |f: fn(&&Note) -> bool| lib.notes.iter().filter(f).count();
+    assert_eq!((count(|n| n.pinned), count(|n| n.archived), count(|n| n.trashed)), (2, 2, 1));
+    assert!(lib.notes.iter().any(|n| n.id == u64::MAX) && lib.notes.iter().any(|n| n.text.is_empty()));
+    assert!(lib.notes.iter().any(|n| n.text.contains("à la fin   \n\n\n\r\nCRLF, \u{a0}insécable")));
+    // the settings and what the sync remembers
+    let (s, sync) = (&lib.settings, &lib.settings.sync);
+    assert_eq!((s.theme, s.font_size, s.line_width, s.line_spacing, s.sidebar_width), (11, 18.5, 680.0, 1.25, 264.0));
+    assert!(s.sort == SortMode::Created && s.editor_font == EditorFont::Mono && !s.show_previews && !s.dim_markup);
+    assert_eq!((s.icon, s.language, s.follow_system), (7, Some(crate::i18n::Lang::De), None));
+    assert_eq!((sync.repo_url.as_str(), sync.branch.as_str()), ("https://example.org/exemple/notes.git", "carnet"));
+    assert_eq!((sync.token_in_keyring, sync.auto, sync.last_sync), (true, true, 1_763_900_000));
+    assert_eq!((lib.synced_ids.len(), lib.expanded_tags.len()), (7, 2));
+    // the documents: found where they are, with the text read in them, and the sketch's strokes
+    let garden = lib.get(lib.find_by_title("Idées de jardin").unwrap()).unwrap().clone();
+    let names: Vec<_> = garden.attachments.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, ["photo du banc (1).png", "bail.pdf", "Croquis 1.png"]);
+    assert!(garden.attachments[0].text.contains("« banc »") && garden.attachments.iter().all(|a| a.read));
+    let at = |k: usize| crate::attach::path_of(garden.id, &garden.attachments[k]);
+    assert!((0..3).all(|k| at(k).is_file()));
+    assert!(crate::attach::load_picture(&at(0), crate::safefs::Links::Refuse).is_some_and(|p| p.width() == 32));
+    let sketch = crate::sketch::load(&at(2)).unwrap();
+    assert_eq!((sketch.strokes.len(), sketch.strokes[0].points[1]), (4, [420.25, 260.0]));
+
+    // saved, everything the file said is still said, and no other file was touched
+    lib.save().unwrap();
+    let saved = files(&dir);
+    kept(&json, &serde_json::from_slice(&saved[library]).unwrap(), "published");
+    assert!(was.iter().all(|(name, bytes)| name == library || saved[name] == *bytes), "a document was changed");
+    // and what is read back is what was saved, sketch included
+    let again = open();
+    assert!(again.notes == lib.notes);
+    assert_eq!(serde_json::to_value(&again).unwrap(), serde_json::to_value(&lib).unwrap());
+    crate::sketch::save(&sketch, &at(2)).unwrap();
+    assert!(crate::sketch::load(&at(2)).unwrap() == sketch);
+
+    // cut anywhere, the file is said to be damaged, stays as it is, and gives back whole notes
+    for part in 1..8 {
+        let cut = &was[library][..was[library].len() * part / 8];
+        std::fs::write(dir.join(library), cut).unwrap();
+        let Loaded::Unreadable(d) = Library::load() else { panic!("{part}/8 read as a good library") };
+        assert_eq!(std::fs::read(dir.join(library)).unwrap(), cut, "{part}/8: the damaged file was touched");
+        // (with the copy kept when it was saved, none is missing)
+        assert!(d.found.is_some_and(|f| f.notes.len() == 11 && f.notes.iter().all(|n| lib.get(n.id) == Some(n))));
+    }
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The notes are looked for where every version kept them: an update that looks elsewhere
+/// shows an empty notebook.
+#[test]
+fn the_notes_stay_in_the_same_folder() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let var = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let base = if cfg!(target_os = "windows") {
+        var("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))
+    };
+    assert_eq!(Library::data_path(), base.unwrap().join("grassfield-notes").join("library.json"));
 }
 
 /// A note erased for good leaves the daily copies too, and they lose nothing else.
