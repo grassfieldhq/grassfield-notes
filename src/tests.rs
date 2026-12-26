@@ -866,9 +866,16 @@ fn an_unreadable_library_is_never_written_over() {
     std::fs::remove_dir(&path).unwrap();
     // the file gone while its copies are there: said too
     assert!(matches!(Library::load(), Loaded::Unreadable(d) if !d.present && d.count() == whole));
-    // a new notebook all the same: the last copy gets a name of its own
+    // a new notebook all the same: the last copy gets a name of its own — the last that can
+    // be read, whose notes were offered, not a damaged one of a later day
+    let later = dir.join("copies/library-2999-01-01.json");
+    std::fs::write(&later, b"{\"notes\": [").unwrap();
+    assert!(matches!(Library::load(), Loaded::Unreadable(d) if d.count() == whole));
     let held = rescue::hold_last_copy().unwrap();
-    assert!(held.exists() && copies() == 0 && matches!(Library::load(), Loaded::Missing));
+    assert_eq!(Library::parse(&std::fs::read(&held).unwrap()).unwrap().notes.len(), whole);
+    assert!(later.exists() && copies() == 1);
+    std::fs::remove_file(&later).unwrap();
+    assert!(matches!(Library::load(), Loaded::Missing));
     // three days are kept, no more
     for day in 1..=6 {
         std::fs::write(dir.join(format!("copies/library-2020-01-0{day}.json")), "{}").unwrap();

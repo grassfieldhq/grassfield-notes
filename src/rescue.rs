@@ -134,12 +134,17 @@ pub fn forget(erased: &BTreeSet<u64>) -> bool {
     done
 }
 
-/// The latest copy that can be read, and its day.
-fn last_copy() -> Option<(String, Library)> {
+/// The latest copy that can be read: its day, its file and what is in it.
+fn last_copy_file() -> Option<(String, PathBuf, Library)> {
     copies().into_iter().find_map(|(day, p)| {
         let bytes = safefs::read_regular(&p, safefs::Links::Refuse, MAX_LIBRARY).ok()?;
-        Library::parse(&bytes).ok().map(|l| (day, l))
+        Library::parse(&bytes).ok().map(|l| (day, p, l))
     })
+}
+
+/// The latest copy that can be read, and its day.
+fn last_copy() -> Option<(String, Library)> {
+    last_copy_file().map(|(day, _, lib)| (day, lib))
 }
 
 /// There is no library where it should be: said only when copies of one are there (else
@@ -238,9 +243,10 @@ fn next_note(text: &str) -> Option<usize> {
 }
 
 /// The person starts anew while a good copy is there: the copy gets a name that the daily
-/// ones never replace.
+/// ones never replace. The latest that can be read (the one whose notes were offered); with
+/// none, the latest.
 pub fn hold_last_copy() -> Option<PathBuf> {
-    let (_, last) = copies().into_iter().next()?;
+    let last = last_copy_file().map(|(_, path, _)| path).or_else(|| Some(copies().into_iter().next()?.1))?;
     let to = crate::model::free_name("copy")?;
     std::fs::rename(last, &to).ok()?;
     Some(to)
