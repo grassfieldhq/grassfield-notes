@@ -1,7 +1,8 @@
 //! The app's menus in the desktop's own menu bar (Grassfield's, KDE's), over D-Bus: they
 //! are announced to `com.canonical.AppMenu.Registrar` when one runs and described as
 //! `com.canonical.dbusmenu`. Everything in them is also in the window, so a desktop
-//! without such a bar loses nothing.
+//! without such a bar loses nothing. Linux only: elsewhere there is no D-Bus to say it on,
+//! and this file is not built.
 //!
 //! The menu bar is told again only when something it shows changed (another note, a tick,
 //! the language).
@@ -56,7 +57,6 @@ pub enum Command {
     Settings,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // written on D-Bus, which only Linux has
 struct Line {
     label: &'static str,
     /// its keys, as D-Bus menus name them: "Control+Shift+E" ("" for none)
@@ -197,30 +197,22 @@ pub fn chosen() -> Vec<Command> {
 }
 
 /// The number of a menu and of a line in it, the same whatever is greyed or ticked; 0 is the bar.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn menu_id(menu: usize) -> i32 {
     100 * (menu as i32 + 1)
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn line_id(menu: usize, place: usize) -> i32 {
     menu_id(menu) + 1 + place as i32
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn command_of(l: &Look, id: i32) -> Option<Command> {
     let menu = usize::try_from(id / 100 - 1).ok()?;
     let place = usize::try_from(id % 100 - 1).ok()?;
     menus(l).get(menu)?.1.get(place).filter(|x| x.enabled)?.command
 }
 
-#[cfg(not(target_os = "linux"))]
-pub fn start(_: &eframe::egui::Context) {}
-
-#[cfg(target_os = "linux")]
 pub use bus::start;
 
-#[cfg(target_os = "linux")]
 mod bus {
     use super::*;
     use std::collections::HashMap;
@@ -443,7 +435,6 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn the_layout_is_whole_and_well_formed() {
         use zbus::zvariant::{Type, Value};

@@ -230,6 +230,7 @@ impl GrassApp {
         if screenshot.is_none() {
             crate::system::follow(_ctx);
             crate::system::claim_titlebar();
+            #[cfg(target_os = "linux")]
             crate::menubar::start(_ctx);
         }
         // pick the language before example notes are made
@@ -1354,6 +1355,7 @@ impl GrassApp {
     // ------------------------------------------------------------------ shortcuts
 
     /// What the desktop's menu bar shows, and what was chosen in it.
+    #[cfg(target_os = "linux")]
     fn menu_commands(&mut self, ctx: &egui::Context) {
         use crate::menubar::{self, Command as C};
         let file = self.active_file.is_some();
@@ -1593,6 +1595,7 @@ impl eframe::App for GrassApp {
         // (the window's name, for a screen reader)
         ctx.accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label("Grassfield Notes"));
         chrome::resize_edges(&ctx);
+        #[cfg(target_os = "linux")]
         if self.unreadable.is_some() && self.active_file.is_none() {
             // (no command: there is no notebook yet)
             crate::menubar::chosen();
