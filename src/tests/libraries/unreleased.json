@@ -1,0 +1,124 @@
+{
+  "notes": [
+    {
+      "id": 28772159584976,
+      "text": "# Welcome to Grassfield Notes\n\nA calm notebook for your ideas, written in **Markdown**. Everything you type is formatted as you go.\n\n## Getting started\n- [x] Open Grassfield Notes\n- [ ] Write a first note with **Ctrl+N**\n- [ ] Add a tag such as #ideas or #work/projects\n- [ ] Click a box to tick it\n\n## Formatting\nText in **bold**, *italic*, ~~strikethrough~~, ==highlighted== or `inline code`.\n\n> Quotes stand out with a green bar.\n\nLink notes together with [[Garden ideas]] (Ctrl+click to open it).\n\n#welcome",
+      "created": 1798259374,
+      "modified": 1798259974,
+      "pinned": true,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28772159584977,
+      "text": "# Garden ideas\n\nThis spring, try a wildflower meadow at the back of the garden.\n\n- Sow clover and fescue\n- Leave an unmown strip for insects\n- Put a small bench near the walnut tree\n\n#home/garden #ideas\n\n![](plan du jardin.png)",
+      "created": 1798255774,
+      "modified": 1798256374,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": [
+        {
+          "name": "plan du jardin.png",
+          "text": "Potager",
+          "read": true
+        }
+      ]
+    },
+    {
+      "id": 28772159584978,
+      "text": "# Product meeting — Monday\n\n## Agenda\n1. Review of version 1.2\n2. Priorities for the quarter\n3. Open questions\n\n## Actions\n- [ ] Send the minutes to the team\n- [ ] Prepare Friday's demo\n- [x] Book the room\n\n#work/meetings",
+      "created": 1798252174,
+      "modified": 1798252774,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28772159584979,
+      "text": "# Shopping list\n\n- [ ] Wholemeal bread\n- [ ] Heirloom tomatoes\n- [x] Coffee beans\n- [ ] Goat cheese\n- [ ] Fresh basil\n\n#home",
+      "created": 1798172974,
+      "modified": 1798173574,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28772159584980,
+      "text": "# Handy snippet\n\nTo count the lines of a file:\n\n```\nwc -l notes.md\n```\n\nRemember to add it to the team wiki.\n\n#work/projects #code",
+      "created": 1798086574,
+      "modified": 1798087174,
+      "pinned": false,
+      "archived": true,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28772159584981,
+      "text": "# Summer reading\n\n- *The Botanist's Garden*\n- A light detective novel\n- An essay on walking in the woods\n\nGoal: one book every two weeks.\n\n#reading",
+      "created": 1797827374,
+      "modified": 1797827974,
+      "pinned": false,
+      "archived": false,
+      "trashed": true,
+      "attachments": []
+    },
+    {
+      "id": 28772159718448,
+      "text": "# Un essai",
+      "created": 1798259982,
+      "modified": 1798259984,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28772159987968,
+      "text": "# Écrite par mine\n\t#essai/été\nLoyer **250** « ici »",
+      "created": 1798259999,
+      "modified": 1798260002,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    }
+  ],
+  "next_id": 28772159987968,
+  "settings": {
+    "theme": 5,
+    "follow_system": true,
+    "font_size": 18.0,
+    "line_width": 720.0,
+    "line_spacing": 1.0,
+    "sort": "Title",
+    "show_previews": true,
+    "editor_font": "Sans",
+    "dim_markup": true,
+    "sidebar_width": 230.0,
+    "icon": 0,
+    "language": "Es",
+    "sync": {
+      "repo_url": "https://github.com/exemple/notes.git",
+      "branch": "main",
+      "token_in_keyring": false,
+      "auto": true,
+      "last_sync": 1798259998
+    }
+  },
+  "expanded_tags": [
+    "work"
+  ],
+  "synced_ids": [
+    28772159584976,
+    28772159584977,
+    28772159584978,
+    28772159584979,
+    28772159584980,
+    28772159584981,
+    28772159718448
+  ]
+}

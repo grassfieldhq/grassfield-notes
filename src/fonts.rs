@@ -3,6 +3,15 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+/// The interface's fonts in Grassfield, variable (all weights in one file). `REGULAR` and
+/// the others below are for other systems and for exported documents.
+pub const INTER: &[&str] = &["InterVariable.ttf", "Inter[opsz,wght].ttf", "Inter-VariableFont_opsz,wght.ttf"];
+pub const INTER_ITALIC: &[&str] =
+    &["InterVariable-Italic.ttf", "Inter-Italic[opsz,wght].ttf", "Inter-Italic-VariableFont_opsz,wght.ttf"];
+/// The headings' font; Grassfield installs it with its interface module.
+pub const FRAUNCES: &[&str] =
+    &["Fraunces-VF.ttf", "Fraunces[SOFT,WONK,opsz,wght].ttf", "Fraunces-VariableFont_SOFT,WONK,opsz,wght.ttf"];
+
 pub const REGULAR: &[&str] =
     &["NotoSans-Regular.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf", "Arial.ttf", "arial.ttf", "segoeui.ttf"];
 pub const BOLD: &[&str] = &[
@@ -61,6 +70,11 @@ pub const MONO: &[&str] = &[
 /// Font folders on Linux, macOS and Windows.
 fn font_dirs() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = [
+        "/usr/share/fonts/inter",
+        "/usr/share/fonts/truetype/inter",
+        "/usr/share/fonts/fraunces",
+        "/usr/share/fonts/truetype/fraunces",
+        "/usr/lib/qt6/qml/Grassfield/Ui/fonts",
         "/usr/share/fonts/noto",
         "/usr/share/fonts/noto-cjk",
         "/usr/share/fonts/opentype/noto",

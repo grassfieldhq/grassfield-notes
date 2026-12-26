@@ -186,7 +186,7 @@ pub fn store(note_id: u64, src: &Path) -> std::io::Result<Attachment> {
     if kind_of(src, crate::safefs::Links::Follow).is_none() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
-            crate::i18n::tr("ce n'est ni une image ni un PDF"),
+            crate::i18n::tr("ce n’est ni une image ni un PDF"),
         ));
     }
     let dir = Library::attachment_dir(note_id);
@@ -559,6 +559,28 @@ impl Thumbs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_pictures_and_pdfs_open_by_themselves() {
+        let dir = std::env::temp_dir().join(format!("gf-opens-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let opens = |name: &str, content: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, content).unwrap();
+            opens_safely(&path, crate::safefs::Links::Refuse)
+        };
+        let (pdf, png) = (b"%PDF-1.7\n%....\n1 0 obj".as_slice(), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice());
+        assert!(opens("Lettre.PDF", pdf) && opens("photo.png", png));
+        for ext in [
+            "exe", "scr", "com", "cpl", "lnk", "bat", "cmd", "vbs", "vbe", "wsf", "hta", "reg", "jnlp", "jar", "sh",
+            "desktop", "autre", "",
+        ] {
+            assert!(!opens(&format!("facture.{ext}"), pdf) && !opens(&format!("facture.pdf.{ext}"), png), "{ext}");
+        }
+        assert!(!opens("facture.pdf", b"MZ\x90\0") && !opens("photo2.png", b"#!/bin/sh\n") && !opens("lettre", pdf));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn readers_only_read_pictures_and_pdfs() {

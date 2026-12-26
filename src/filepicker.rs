@@ -166,11 +166,11 @@ impl FilePicker {
                 // quick places
                 ui.horizontal_wrapped(|ui| {
                     let places = [
-                        (crate::i18n::tr("🏠 Dossier personnel"), dirs::home_dir()),
-                        (crate::i18n::tr("📄 Documents"), dirs::document_dir()),
-                        (crate::i18n::tr("🖼 Images"), dirs::picture_dir()),
-                        (crate::i18n::tr("⬇ Téléchargements"), dirs::download_dir()),
-                        (crate::i18n::tr("🖥 Bureau"), dirs::desktop_dir()),
+                        (crate::i18n::tr("Dossier personnel"), dirs::home_dir()),
+                        (crate::i18n::tr("Documents"), dirs::document_dir()),
+                        (crate::i18n::tr("Images"), dirs::picture_dir()),
+                        (crate::i18n::tr("Téléchargements"), dirs::download_dir()),
+                        (crate::i18n::tr("Bureau"), dirs::desktop_dir()),
                     ];
                     for (label, p) in places {
                         if let Some(p) = p.filter(|p| p.is_dir()) {
@@ -189,7 +189,7 @@ impl FilePicker {
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.button(crate::i18n::tr("⬆ Dossier parent")).clicked() {
+                    if ui.button(crate::i18n::tr("Dossier parent")).clicked() {
                         if let Some(p) = self.dir.parent() {
                             self.dir = p.to_path_buf();
                         }
@@ -213,7 +213,7 @@ impl FilePicker {
                         .collect(),
                     Err(e) => {
                         error =
-                            Some(crate::i18n::trf("Dossier illisible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
+                            Some(crate::i18n::trf("Dossier illisible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
                         Vec::new()
                     }
                 };
@@ -286,7 +286,7 @@ impl FilePicker {
                     let hint = match self.purpose {
                         Purpose::Import => crate::i18n::tr("Fichiers .md ou .txt"),
                         Purpose::OpenFile => {
-                            crate::i18n::tr("Le fichier s'ouvre tel quel : vos modifications y sont enregistrées.")
+                            crate::i18n::tr("Le fichier s’ouvre tel quel : vos modifications y sont enregistrées.")
                         }
                         _ => crate::i18n::tr("Images (photos, scans) ou PDF. Le texte sera lu pour la recherche."),
                     };

@@ -87,7 +87,7 @@ impl GrassApp {
         let path = Library::attachment_dir(note_id).join(&name);
         // (read like everywhere else: by content, upright, with limits)
         let Some(img) = attach::load_picture(&path, crate::safefs::Links::Refuse) else {
-            self.notify(ctx, trf("Image illisible : {e}", &[("e", &name)]));
+            self.notify(ctx, trf("Image illisible : {e}", &[("e", &name)]));
             return;
         };
         let mut ed = ImageEditor {
@@ -148,11 +148,11 @@ impl GrassApp {
                         }
                     }
                     ui.add_space(12.0);
-                    if ui.button(tr("↺ Pivoter à gauche")).clicked() {
+                    if ui.button(tr("Pivoter à gauche")).clicked() {
                         let img = image::imageops::rotate270(&ed.img);
                         ed.turn(ui.ctx(), img);
                     }
-                    if ui.button(tr("↻ Pivoter à droite")).clicked() {
+                    if ui.button(tr("Pivoter à droite")).clicked() {
                         let img = image::imageops::rotate90(&ed.img);
                         ed.turn(ui.ctx(), img);
                     }
@@ -165,8 +165,8 @@ impl GrassApp {
                     if !ed.from_original
                         && original.is_file()
                         && ui
-                            .button(tr("Revenir à l'original"))
-                            .on_hover_text(tr("Reprendre l'image telle qu'elle était avant tout recadrage"))
+                            .button(tr("Revenir à l’original"))
+                            .on_hover_text(tr("Reprendre l’image telle qu’elle était avant tout recadrage"))
                             .clicked()
                     {
                         if let Some(img) = attach::load_picture(&original, crate::safefs::Links::Refuse) {
@@ -332,7 +332,7 @@ impl GrassApp {
                     ui.label(egui::RichText::new(format!("{fw} × {fh} px")).color(t.text));
                     ui.label(
                         egui::RichText::new(trf(
-                            "(origine : {w} × {h} px)",
+                            "(origine : {w} × {h} px)",
                             &[("w", &ed.img.width()), ("h", &ed.img.height())],
                         ))
                         .color(t.muted)
@@ -389,7 +389,7 @@ impl GrassApp {
         let dir = Library::attachment_dir(ed.note_id);
         match write_edit(&dir, &ed) {
             Err(e) => {
-                self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
+                self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
                 self.image_editor = Some(ed);
             }
             Ok((new_name, fw, fh)) => {

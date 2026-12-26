@@ -5,6 +5,7 @@ use crate::inline::{Fences, LineKind};
 use crate::markdown::{spans, Span};
 use crate::model::{image_line, image_ref, todo_state, Library, Note};
 use crate::safefs::{self, Links};
+use crate::table::{self, Align, Table};
 use std::path::{Path, PathBuf};
 
 mod html;
@@ -82,6 +83,7 @@ pub enum Block {
     Blank,
     /// a picture line `![](file)`
     Image(String),
+    Table(Table),
 }
 
 pub fn blocks(text: &str) -> Vec<Block> {
@@ -89,7 +91,10 @@ pub fn blocks(text: &str) -> Vec<Block> {
     let mut fences = Fences::default();
     // the indentation of the lists around the current line
     let mut open: Vec<usize> = Vec::new();
-    for line in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut next = 0;
+    while let Some(line) = lines.get(next) {
+        next += 1;
         match fences.feed(line) {
             LineKind::Fence => {
                 open.clear();
@@ -100,6 +105,12 @@ pub fn blocks(text: &str) -> Vec<Block> {
                 continue;
             }
             LineKind::Text => {}
+        }
+        if let Some((table, n)) = table::at(&lines, next - 1) {
+            open.clear();
+            out.push(Block::Table(table));
+            next += n - 1;
+            continue;
         }
         let t = line.trim_start();
         if t.trim().is_empty() {
@@ -178,7 +189,7 @@ fn picture(dir: &Path, name: &str, as_is: &[Kind]) -> Option<Picture> {
 }
 
 pub fn image_placeholder(name: &str) -> String {
-    crate::i18n::trf("[Image : {name}]", &[("name", &name)])
+    crate::i18n::trf("[Image : {name}]", &[("name", &name)])
 }
 
 /// Escapes text and attribute values alike; characters XML forbids (a page break in the text
@@ -279,6 +290,29 @@ pub fn export_note_at(note: &Note, format: Format, path: &Path, pics: &Path) -> 
     Ok(path.to_path_buf())
 }
 
+/// Where the PDF of a print waits for the printer.
+fn print_dir() -> PathBuf {
+    Library::data_dir().join("print")
+}
+
+/// The PDF of a print is no longer needed: the Print panel has answered (it reads the file it
+/// was given, not its name), or this program starts again.
+pub fn forget_print_copy() {
+    let _ = safefs::remove_any(&print_dir());
+}
+
+/// The PDF of a note, for the printer: in a private folder of this program, under the
+/// note's name (a print queue shows it).
+pub fn print_copy(note: &Note, pics: &Path) -> std::io::Result<PathBuf> {
+    let dir = print_dir();
+    // (the PDF of an earlier print, opened where there is no Print panel)
+    safefs::remove_any(&dir)?;
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    export_note_with(note, Format::Pdf, &dir, pics)
+}
+
 /// Write an export: whole or not at all, so an interruption never leaves half a document in
 /// place of an older one. Where no other file may be created next to it (some shared or
 /// sandboxed folders), it is written directly.
@@ -289,8 +323,8 @@ fn write_out(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
-/// The note as plain text: headings and styles lose their symbols; lists, quotes, links and
-/// code stay readable as they are written.
+/// The note as plain text: headings and styles lose their symbols, tables stand in columns;
+/// lists, quotes, links and code stay readable as they are written.
 pub fn txt(text: &str) -> String {
     let words = |s: Vec<Span>| -> String {
         let mut out = String::new();
@@ -305,7 +339,10 @@ pub fn txt(text: &str) -> String {
     };
     let mut fences = Fences::default();
     let mut out = String::with_capacity(text.len());
-    for line in text.lines() {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut next = 0;
+    while let Some(line) = lines.get(next) {
+        next += 1;
         match fences.feed(line) {
             LineKind::Fence => continue,
             LineKind::Code => {
@@ -314,6 +351,12 @@ pub fn txt(text: &str) -> String {
                 continue;
             }
             LineKind::Text => {}
+        }
+        if let Some((table, n)) = table::at(&lines, next - 1) {
+            out.push_str(&table.to_text());
+            out.push('\n');
+            next += n - 1;
+            continue;
         }
         let t = line.trim_start();
         let hashes = t.bytes().take_while(|b| *b == b'#').count();
@@ -528,11 +571,42 @@ pub fn rtf(text: &str, pics: &Path) -> String {
                 }
                 None => format!("{{\\pard\\i {}\\par}}", rtf_text(&image_placeholder(&n))),
             },
+            Block::Table(t) => rtf_table(&t),
         };
         out.push_str(&line);
         out.push('\n');
     }
     out.push('}');
+    out
+}
+
+/// The width of a page's text (A4, margins of 1134), in twentieths of a point.
+const TEXT_WIDTH: usize = 11906 - 2 * 1134;
+
+fn rtf_table(t: &Table) -> String {
+    let columns = t.align.len();
+    let line = "\\brdrs\\brdrw10";
+    let edges: String = (1..=columns)
+        .map(|k| {
+            format!("\\clbrdrt{line}\\clbrdrl{line}\\clbrdrb{line}\\clbrdrr{line}\\cellx{}", TEXT_WIDTH * k / columns)
+        })
+        .collect();
+    let mut out = String::new();
+    for (n, row) in t.rows.iter().enumerate() {
+        out.push_str(&format!("\\trowd\\trgaph108{edges}\n"));
+        for (cell, align) in row.iter().zip(&t.align) {
+            let side = match align {
+                Align::Left => "\\ql",
+                Align::Center => "\\qc",
+                Align::Right => "\\qr",
+            };
+            let words = rtf_spans(&Table::spans(cell));
+            let words = if n == 0 { format!("{{\\b {words}}}") } else { words };
+            out.push_str(&format!("\\pard\\intbl{side} {words}\\cell"));
+        }
+        out.push_str("\\row\n");
+    }
+    out.push_str("\\pard");
     out
 }
 
@@ -640,6 +714,33 @@ fn docx_run(s: &Span, base: DocxStyle, link: bool) -> String {
     format!("<w:r><w:rPr>{p}</w:rPr><w:t xml:space=\"preserve\">{}</w:t></w:r>", xml(&s.text))
 }
 
+/// `words` writes the content of a cell, and is told which ones are the head.
+fn docx_table(t: &Table, mut words: impl FnMut(&str, bool) -> String) -> String {
+    let edge = |name: &str| format!("<w:{name} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"BBBBBB\"/>");
+    let edges: String = ["top", "left", "bottom", "right", "insideH", "insideV"].map(edge).concat();
+    let width = TEXT_WIDTH / t.align.len();
+    let grid = format!("<w:gridCol w:w=\"{width}\"/>").repeat(t.align.len());
+    let mut out = format!(
+        "<w:tbl><w:tblPr><w:tblW w:w=\"0\" w:type=\"auto\"/><w:tblBorders>{edges}</w:tblBorders></w:tblPr><w:tblGrid>{grid}</w:tblGrid>"
+    );
+    for (n, row) in t.rows.iter().enumerate() {
+        out.push_str(if n == 0 { "<w:tr><w:trPr><w:tblHeader/></w:trPr>" } else { "<w:tr>" });
+        for (cell, align) in row.iter().zip(&t.align) {
+            let side = match align {
+                Align::Left => "left",
+                Align::Center => "center",
+                Align::Right => "right",
+            };
+            let run = words(cell, n == 0);
+            out.push_str(&format!("<w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/></w:tcPr><w:p><w:pPr><w:jc w:val=\"{side}\"/></w:pPr>{run}</w:p></w:tc>"));
+        }
+        out.push_str("</w:tr>");
+    }
+    // (Word needs a paragraph after a table)
+    out.push_str("</w:tbl><w:p/>");
+    out
+}
+
 pub fn docx(text: &str, pics: &Path) -> Vec<u8> {
     // links and pictures are named in a separate part: (type, target, is a web address)
     let mut rels: Vec<(&str, String, bool)> = Vec::new();
@@ -724,6 +825,10 @@ pub fn docx(text: &str, pics: &Path) -> Vec<u8> {
                     )
                 ),
             },
+            Block::Table(t) => {
+                let head = DocxStyle { bold: true, ..none };
+                docx_table(&t, |cell, first| runs(&Table::spans(cell), if first { head } else { none }, &mut rels))
+            }
         };
         body.push_str(&p);
     }

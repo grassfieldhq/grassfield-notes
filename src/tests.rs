@@ -39,6 +39,7 @@ fn layout_covers_every_byte() {
         font: EditorFont::Sans,
         dim_markup: true,
         spacing: 1.0,
+        letter: 8.0,
     };
     for text in [
         "",
@@ -214,7 +215,7 @@ fn documents_keep_what_the_note_shows() {
     }
     assert_eq!(
         export::txt(text),
-        "E=mc2\n\nDu gras, du penché et un lien (https://ex.org/?a=1&b=2)\u{c}\u{1}\n1. un\n    [x] fait\n\nif a:\n    b\n[Image : ma photo.png]\n"
+        "E=mc2\n\nDu gras, du penché et un lien (https://ex.org/?a=1&b=2)\u{c}\u{1}\n1. un\n    [x] fait\n\nif a:\n    b\n[Image : ma photo.png]\n"
     );
     // a TextBundle has the pictures of a note that is only a file
     let bundle = export::export_note_at(&n, Format::TextBundle, &dir.join("n.textbundle"), &dir).unwrap();
@@ -234,8 +235,8 @@ fn translations_are_complete_and_fill_placeholders() {
     use crate::i18n::{self, Lang};
     assert!(i18n::missing().is_empty(), "{:?}", i18n::missing());
     assert_eq!(i18n::tr_in(Lang::En, "Corbeille"), "Trash");
-    assert_eq!(i18n::trf_in(Lang::En, "{n} note(s) importée(s)", &[("n", &3)]), "3 note(s) imported");
-    assert_eq!(i18n::tr_in(Lang::De, "Préférences"), "Einstellungen");
+    assert_eq!(i18n::trf_in(Lang::En, "{n} notes importées", &[("n", &3)]), "3 notes imported");
+    assert_eq!(i18n::tr_in(Lang::De, "Réglages"), "Einstellungen");
     assert_eq!(i18n::tr_in(Lang::Fr, "Corbeille"), "Corbeille");
     // old libraries (no language saved) stay French
     let s: Settings = serde_json::from_str("{\"theme\":0,\"font_size\":16.0,\"line_width\":720.0,\"line_spacing\":1.0,\"sort\":\"Modified\",\"show_previews\":true,\"editor_font\":\"Sans\",\"dim_markup\":true,\"sidebar_width\":230.0}").unwrap();
@@ -288,6 +289,19 @@ fn every_text_of_the_interface_is_translated() {
                         missing.insert(text);
                     }
                 }
+            }
+        }
+        // (`trn(n, "one", "several", …)`)
+        for (at, _) in s.match_indices("trn(") {
+            let mut rest = &s[at..];
+            for _ in 0..2 {
+                let Some((_, next)) = rest.split_once('"') else { break };
+                let Some(text) = literal(&format!("\"{next}")) else { break };
+                if !crate::i18n::known(&text) {
+                    missing.insert(text);
+                }
+                seen += 1;
+                rest = next.split_once('"').map_or("", |(_, r)| r);
             }
         }
     }
@@ -660,4 +674,278 @@ fn an_export_keeps_the_chosen_name() {
     assert_eq!(p, dir.join("notes"));
     assert!(std::fs::read_to_string(&p).unwrap().contains("<html"));
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep me");
+}
+
+/// The libraries written by each version open whole: the notes, their documents and states,
+/// the settings, and what the sync remembers.
+#[test]
+fn libraries_of_every_version_open_whole() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-versions-{}", std::process::id()));
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    for (version, json) in [
+        ("1.0.0", include_str!("tests/libraries/1.0.0.json")),
+        ("1.1.0", include_str!("tests/libraries/1.1.0.json")),
+        ("before 1.2.0", include_str!("tests/libraries/unreleased.json")),
+    ] {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, json).unwrap();
+        let Loaded::Ready(mut lib) = Library::load() else { panic!("{version}: not read") };
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), json, "{version}: written by reading it");
+        // everything the file says is still said once it is saved again
+        lib.save().unwrap();
+        let was: serde_json::Value = serde_json::from_str(json).unwrap();
+        let is: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        fn kept(was: &serde_json::Value, is: &serde_json::Value, at: &str) {
+            match was {
+                serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| kept(v, &is[k], &format!("{at}.{k}"))),
+                serde_json::Value::Array(a) => {
+                    assert_eq!(a.len(), is.as_array().map_or(0, Vec::len), "{at}");
+                    a.iter().enumerate().for_each(|(k, v)| kept(v, &is[k], &format!("{at}[{k}]")));
+                }
+                _ => assert_eq!(was, is, "{at}"),
+            }
+        }
+        kept(&was, &is, version);
+        assert!(lib.notes.iter().any(|n| n.pinned) && lib.notes.iter().any(|n| n.trashed), "{version}");
+        assert!(lib.notes.iter().any(|n| n.text.contains("Loyer **250**") && n.tags().contains("essai/été")));
+        assert_eq!(lib.notes.iter().map(|n| n.attachments.len()).sum::<usize>(), 1, "{version}");
+        // what the sync remembers is about the repository it was synced with
+        assert!(!lib.synced_ids.is_empty() && lib.synced_with == lib.settings.sync.target(), "{version}");
+        // and a note can be written in it, without touching the others
+        let count = lib.notes.len();
+        let id = lib.new_note("# Nouvelle".into());
+        assert!(lib.notes.iter().filter(|n| n.id == id).count() == 1 && lib.notes.len() == count + 1);
+    }
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A note erased for good leaves the daily copies too, and they lose nothing else.
+#[test]
+fn a_note_erased_for_good_leaves_the_copies() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-erased-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    let mut lib = Library::default();
+    let ids: Vec<u64> = ["# Garder", "# Secret à effacer", "# Garder aussi"].map(|t| lib.new_note(t.into())).to_vec();
+    lib.save().unwrap();
+    // copies of other days, as another version may write them; one is damaged, one was held
+    let older = |text: &str| {
+        let mut old = lib.clone();
+        old.get_mut(ids[0]).unwrap().text = text.into();
+        old.synced_ids = ids.iter().copied().collect();
+        old.synced_base = ids.iter().map(|id| (*id, SyncBase::default())).collect();
+        let mut json = serde_json::to_value(&old).unwrap();
+        json["d'une autre version"] = serde_json::json!({ "reste": [1, 2.5] });
+        serde_json::to_vec(&json).unwrap()
+    };
+    let (first, second) = (dir.join("copies/library-2020-01-01.json"), dir.join("copies/library-2020-01-02.json"));
+    let held = dir.join("library.json.20200103-101500.copy");
+    std::fs::write(&first, older("# Garder, avant")).unwrap();
+    std::fs::write(&second, &older("# Garder")[..200]).unwrap();
+    std::fs::write(&held, older("# Garder, encore avant")).unwrap();
+    let damaged = std::fs::read(&second).unwrap();
+    let today = std::fs::read_dir(dir.join("copies")).unwrap().flatten().map(|e| e.path()).max().unwrap();
+    let whole = [&first, &held, &today].map(|p| std::fs::read(p).unwrap());
+
+    // where the copies cannot be written again, they stay whole and the erasing is remembered
+    #[cfg(unix)]
+    if unsafe { libc::geteuid() } != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(dir.join("copies"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        assert_eq!(lib.erase(|n| n.id == ids[1]), 1);
+        lib.save().unwrap();
+        mode(0o700);
+        assert_eq!([&first, &today].map(|p| std::fs::read(p).unwrap()), [whole[0].clone(), whole[2].clone()]);
+        let Loaded::Ready(again) = Library::load() else { panic!("not read") };
+        assert_eq!(again.erasing.iter().copied().collect::<Vec<_>>(), [ids[1]]);
+        // (and a library damaged at that moment does not bring the note back)
+        let good = std::fs::read(&path).unwrap();
+        let mut bad = good.clone();
+        let at = bad.windows(6).position(|w| w == b"Garder").unwrap();
+        bad[at] = 0xff;
+        std::fs::write(&path, bad).unwrap();
+        let Loaded::Unreadable(d) = Library::load() else { panic!("read as a good library") };
+        assert!(d.count() == 2 && d.found.unwrap().get(ids[1]).is_none());
+        std::fs::write(&path, good).unwrap();
+        lib = *again;
+    }
+    lib.erase(|n| n.id == ids[1]);
+    lib.save().unwrap();
+    for (p, was) in [(&first, &whole[0]), (&held, &whole[1]), (&today, &whole[2])] {
+        let now = std::fs::read_to_string(p).unwrap();
+        assert!(!now.contains("Secret") && !now.contains(&ids[1].to_string()), "{}", p.display());
+        let (was, now) = (Library::parse(was).unwrap(), Library::parse(now.as_bytes()).unwrap());
+        for id in [ids[0], ids[2]] {
+            assert_eq!(was.get(id), now.get(id), "{}", p.display());
+        }
+        assert_eq!(
+            (now.notes.len(), now.synced_ids.len(), now.synced_base.len() % 2),
+            (2, was.synced_ids.len().min(2), 0)
+        );
+    }
+    assert!(std::fs::read_to_string(&first).unwrap().contains("d'une autre version"));
+    assert_eq!(std::fs::read(&second).unwrap(), damaged, "a copy that cannot be read is not touched");
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(lib.erasing.is_empty() && !json.contains("erasing") && !json.contains("Secret"));
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The PDF made for the printer is in a folder of its own, closed to the others, and goes.
+#[test]
+fn the_pdf_of_a_print_does_not_stay() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-print-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::env::set_var("GRASSFIELD_DATA", dir.join("library.json"));
+    let print = |text: &str| crate::export::print_copy(&note(text), &dir).unwrap();
+    let first = print("# Facture\n\n250");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(first.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    // another print takes its place, and none is left at the end
+    let second = print("# Lettre");
+    assert!(!first.exists() && second.exists() && second.starts_with(&dir));
+    crate::export::forget_print_copy();
+    assert!(!second.parent().unwrap().exists());
+    crate::export::forget_print_copy();
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A library that is there and cannot be read is never written over: it is put aside whole,
+/// and its notes come back from it and from the copy of the day before.
+#[test]
+fn an_unreadable_library_is_never_written_over() {
+    use crate::rescue;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-rescue-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    assert!(matches!(Library::load(), Loaded::Missing));
+    let mut lib = Library::sample();
+    for n in 0..200 {
+        lib.new_note(format!("# Note {n}\nété"));
+    }
+    lib.save().unwrap();
+    let whole = lib.notes.len();
+    // (saving it keeps one copy a day)
+    assert!(matches!(Library::load(), Loaded::Ready(l) if l.notes.len() == whole));
+    let copies = || std::fs::read_dir(dir.join("copies")).unwrap().flatten().count();
+    assert_eq!(copies(), 1);
+    // one wrong byte, a file cut short, a file of zeros: said, and the file stays as it is
+    let good = std::fs::read(&path).unwrap();
+    let mut wrong = good.clone();
+    let at = wrong.windows(5).rposition(|w| w == "été".as_bytes()).unwrap();
+    wrong[at] = 0xff;
+    for bad in [wrong, good[..good.len() / 3].to_vec(), vec![0; 4096], Vec::new()] {
+        std::fs::write(&path, &bad).unwrap();
+        let Loaded::Unreadable(d) = Library::load() else { panic!("read as a good library") };
+        assert_eq!((d.present, d.count()), (true, whole));
+        assert_eq!(std::fs::read(&path).unwrap(), bad, "the damaged file was touched");
+        // the answer: put aside, then the notes found are saved
+        let aside = Library::set_unreadable_aside().unwrap();
+        d.found.unwrap().save().unwrap();
+        assert_eq!(std::fs::read(&aside).unwrap(), bad);
+        assert!(matches!(Library::load(), Loaded::Ready(l) if l.notes.len() == whole));
+    }
+    // a folder in its place, or no right to read: not "no library" either
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(matches!(Library::load(), Loaded::Unreadable(d) if d.present && d.count() == whole));
+    std::fs::remove_dir(&path).unwrap();
+    // the file gone while its copies are there: said too
+    assert!(matches!(Library::load(), Loaded::Unreadable(d) if !d.present && d.count() == whole));
+    // a new notebook all the same: the last copy gets a name of its own — the last that can
+    // be read, whose notes were offered, not a damaged one of a later day
+    let later = dir.join("copies/library-2999-01-01.json");
+    std::fs::write(&later, b"{\"notes\": [").unwrap();
+    assert!(matches!(Library::load(), Loaded::Unreadable(d) if d.count() == whole));
+    let held = rescue::hold_last_copy().unwrap();
+    assert_eq!(Library::parse(&std::fs::read(&held).unwrap()).unwrap().notes.len(), whole);
+    assert!(later.exists() && copies() == 1);
+    std::fs::remove_file(&later).unwrap();
+    assert!(matches!(Library::load(), Loaded::Missing));
+    // three days are kept, no more
+    for day in 1..=6 {
+        std::fs::write(dir.join(format!("copies/library-2020-01-0{day}.json")), "{}").unwrap();
+    }
+    rescue::keep_copy(b"{}");
+    assert_eq!(copies(), rescue::DAYS_KEPT);
+    assert!(
+        !dir.join("copies/library-2020-01-04.json").exists() && dir.join("copies/library-2020-01-06.json").exists()
+    );
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// "elodie" finds "Élodie", and "Élodie" finds "elodie".
+#[test]
+fn the_search_heeds_neither_accents_nor_capitals() {
+    let mut lib = Library::default();
+    let id = lib.new_note("# Réunion avec Élodie Mbarga\nL’œuvre du 3e trimestre #équipe/été".into());
+    let plain = lib.new_note("# reunion sans accent, e\u{301}crit autrement".into());
+    let found = |q: &str| {
+        let mut v = lib.visible(&Filter::All, q);
+        v.sort();
+        v
+    };
+    for q in ["elodie mbarga", "ÉLODIE", "oeuvre", "l'œuvre", "#equipe", "#équipe/ete", "Élodie"] {
+        assert_eq!(found(q), [id], "{q}");
+    }
+    assert_eq!(found("réunion"), [id, plain]);
+    assert_eq!(found("écrit"), [plain]);
+    assert!(found("elodia").is_empty());
+}
+
+/// A table is a table in every export, never lines of bars.
+#[test]
+fn tables_are_exported_as_tables() {
+    let text = "# Budget\n\n| Poste | Montant |\n|---|--:|\n| Loyer **cher** | 250 |\n| Eau & gaz | 40 |\n\nFin";
+    let here = std::path::Path::new(".");
+    let html = crate::export::to_html("T", text, None);
+    assert!(html.contains("<th>Poste</th><th style=\"text-align:right\">Montant</th>"), "{html}");
+    assert!(html.contains("<td>Loyer <strong>cher</strong></td><td style=\"text-align:right\">250</td>"));
+    assert!(html.contains("<td>Eau &amp; gaz</td>") && !html.contains("|"));
+    let docx = String::from_utf8_lossy(&crate::export::docx(text, here)).to_string();
+    assert_eq!((docx.matches("<w:tr>").count(), docx.matches("<w:tc>").count()), (3, 6));
+    assert!(docx.contains(">Loyer </w:t>") && docx.contains(">cher</w:t>") && !docx.contains("| "));
+    let rtf = crate::export::rtf(text, here);
+    assert_eq!(
+        (rtf.matches("\\row\n").count(), rtf.matches("\\cell").count() - rtf.matches("\\cellx").count()),
+        (3, 6)
+    );
+    let epub = String::from_utf8_lossy(&crate::export::epub("T", text, 1, here).unwrap()).to_string();
+    assert!(epub.contains("<td>Loyer <strong>cher</strong></td>"));
+    let dir = std::env::temp_dir().join(format!("gf-tables-{}", std::process::id()));
+    let note = crate::model::Note {
+        id: 1,
+        text: text.into(),
+        created: 0,
+        modified: 0,
+        pinned: false,
+        archived: false,
+        trashed: false,
+        state_modified: 0,
+        attachments: vec![],
+    };
+    let txt = crate::export::export_note(&note, crate::export::Format::Txt, &dir).unwrap();
+    let txt = std::fs::read_to_string(txt).unwrap();
+    assert!(txt.contains("Loyer cher      250\n") && !txt.contains('|'), "{txt}");
+    let pdf = crate::export::export_note(&note, crate::export::Format::Pdf, &dir).unwrap();
+    if crate::attach::tools().pdf {
+        let crate::attach::Reading::Text(read) = crate::attach::read_text(&pdf) else { panic!("not read") };
+        assert!(read.contains("Loyer cher") && !read.contains('|'), "{read}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

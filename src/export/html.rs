@@ -3,6 +3,7 @@
 use super::{blocks, image_placeholder, picture, web_link, xml, Block, Picture, Zip};
 use crate::attach::Kind;
 use crate::markdown::Span;
+use crate::table::{Align, Table};
 use std::path::Path;
 
 fn spans_html(list: &[Span], local_links: bool) -> String {
@@ -57,6 +58,28 @@ impl Lists {
     }
 }
 
+/// A table; `cell` writes the content of one of its cells.
+fn table(t: &Table, cell: impl Fn(&str) -> String) -> String {
+    let row = |n: usize, tag: &str| {
+        let cells: String = t.rows[n]
+            .iter()
+            .zip(&t.align)
+            .map(|(c, align)| {
+                let side = match align {
+                    Align::Left => "",
+                    Align::Center => " style=\"text-align:center\"",
+                    Align::Right => " style=\"text-align:right\"",
+                };
+                format!("<{tag}{side}>{}</{tag}>", cell(c))
+            })
+            .collect();
+        format!("<tr>{cells}</tr>\n")
+    };
+    let body: String = (1..t.rows.len()).map(|n| row(n, "td")).collect();
+    let body = if body.is_empty() { body } else { format!("<tbody>\n{body}</tbody>\n") };
+    format!("<table>\n<thead>\n{}</thead>\n{body}</table>\n", row(0, "th"))
+}
+
 /// The content of a note, valid both in a web page and in an ePub. `show` writes a picture.
 fn body(text: &str, local_links: bool, show: &mut dyn FnMut(&str) -> Option<String>) -> String {
     let mut out = String::new();
@@ -90,6 +113,7 @@ fn body(text: &str, local_links: bool, show: &mut dyn FnMut(&str) -> Option<Stri
             }
             Block::Quote(t) => out.push_str(&format!("<blockquote><p>{}</p></blockquote>\n", line(&t))),
             Block::Rule => out.push_str("<hr/>\n"),
+            Block::Table(t) => out.push_str(&table(&t, |c| line(&Table::spans(c)))),
             Block::Code(t) => {
                 if !in_code {
                     out.push_str("<pre><code>");
@@ -112,6 +136,9 @@ fn body(text: &str, local_links: bool, show: &mut dyn FnMut(&str) -> Option<Stri
 }
 
 const STYLE: &str = "body{font-family:sans-serif;max-width:720px;margin:40px auto;padding:0 16px;line-height:1.6;color:#2b2f2a}blockquote{border-left:3px solid #4c9a52;margin:0;padding-left:12px;color:#666}code{background:#f0f2ec;padding:1px 4px;border-radius:3px}pre{background:#f0f2ec;padding:12px;border-radius:6px;overflow-x:auto}pre code{padding:0}mark{background:#f4eba5}img{max-width:100%}a{color:#2f6e35}li.todo{list-style:none;margin-left:-1.2em}";
+
+/// How a table looks in a page and in a book.
+const TABLE_STYLE: &str = "table{border-collapse:collapse;margin:1em 0}th,td{border:1px solid #c8cec4;padding:4px 10px;text-align:left}th{background:#f0f2ec}";
 
 fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -136,7 +163,7 @@ pub fn to_html(title: &str, text: &str, dir: Option<&Path>) -> String {
     };
     let body = body(text, true, &mut show);
     format!(
-        "<!DOCTYPE html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width\"/><title>{}</title>\n<style>{STYLE}</style></head>\n<body>\n{body}</body></html>\n",
+        "<!DOCTYPE html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width\"/><title>{}</title>\n<style>{STYLE}{TABLE_STYLE}</style></head>\n<body>\n{body}</body></html>\n",
         crate::i18n::lang().code(),
         xml(title),
     )
@@ -160,7 +187,7 @@ pub fn epub(title: &str, text: &str, id: u64, pics: &Path) -> std::io::Result<Ve
     let lang = crate::i18n::lang().code();
     // an empty chapter is not valid either
     let body = if body.trim().is_empty() { "<p></p>\n".to_string() } else { body };
-    let chapter = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{lang}\"><head><title>{t}</title><style>pre{{white-space:pre-wrap}}img{{max-width:100%}}li.todo{{list-style:none}}</style></head><body>\n{body}</body></html>\n");
+    let chapter = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"{lang}\"><head><title>{t}</title><style>pre{{white-space:pre-wrap}}img{{max-width:100%}}li.todo{{list-style:none}}{TABLE_STYLE}</style></head><body>\n{body}</body></html>\n");
     let nav = format!("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\" xmlns:epub=\"http://www.idpf.org/2007/ops\"><head><title>{t}</title></head><body><nav epub:type=\"toc\"><ol><li><a href=\"note.xhtml\">{t}</a></li></ol></nav></body></html>\n");
     let manifest_imgs: String = images
         .iter()

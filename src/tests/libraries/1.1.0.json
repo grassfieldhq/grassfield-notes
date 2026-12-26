@@ -1,0 +1,169 @@
+{
+  "notes": [
+    {
+      "id": 28772195423424,
+      "text": "# Welcome to Grassfield Notes\n\nA calm notebook for your ideas, written in **Markdown**. Everything you type is formatted as you go.\n\n## Getting started\n- [x] Open Grassfield Notes\n- [ ] Write a first note with **Ctrl+N**\n- [ ] Add a tag such as #ideas or #work/projects\n- [ ] Click a box to tick it\n\n## Formatting\nText in **bold**, *italic*, ~~strikethrough~~, ==highlighted== or `inline code`.\n\n> Quotes stand out with a green bar.\n\nLink notes together with [[Garden ideas]] (Ctrl+click to open it).\n\n#welcome",
+      "created": 1798261613,
+      "modified": 1798262213,
+      "pinned": true,
+      "archived": false,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": []
+    },
+    {
+      "id": 28772195423425,
+      "text": "# Garden ideas\n\nThis spring, try a wildflower meadow at the back of the garden.\n\n- Sow clover and fescue\n- Leave an unmown strip for insects\n- Put a small bench near the walnut tree\n\n#home/garden #ideas\n\n![](plan du jardin.png)",
+      "created": 1798258013,
+      "modified": 1798258613,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": [
+        {
+          "name": "plan du jardin.png",
+          "text": "Potager",
+          "read": true
+        }
+      ]
+    },
+    {
+      "id": 28772195423426,
+      "text": "# Product meeting — Monday\n\n## Agenda\n1. Review of version 1.2\n2. Priorities for the quarter\n3. Open questions\n\n## Actions\n- [ ] Send the minutes to the team\n- [ ] Prepare Friday's demo\n- [x] Book the room\n\n#work/meetings",
+      "created": 1798254413,
+      "modified": 1798255013,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": []
+    },
+    {
+      "id": 28772195423427,
+      "text": "# Shopping list\n\n- [ ] Wholemeal bread\n- [ ] Heirloom tomatoes\n- [x] Coffee beans\n- [ ] Goat cheese\n- [ ] Fresh basil\n\n#home",
+      "created": 1798175213,
+      "modified": 1798175813,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": []
+    },
+    {
+      "id": 28772195423428,
+      "text": "# Handy snippet\n\nTo count the lines of a file:\n\n```\nwc -l notes.md\n```\n\nRemember to add it to the team wiki.\n\n#work/projects #code",
+      "created": 1798088813,
+      "modified": 1798089413,
+      "pinned": false,
+      "archived": true,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": []
+    },
+    {
+      "id": 28772195423429,
+      "text": "# Summer reading\n\n- *The Botanist's Garden*\n- A light detective novel\n- An essay on walking in the woods\n\nGoal: one book every two weeks.\n\n#reading",
+      "created": 1797829613,
+      "modified": 1797830213,
+      "pinned": false,
+      "archived": false,
+      "trashed": true,
+      "state_modified": 0,
+      "attachments": []
+    },
+    {
+      "id": 28772195557504,
+      "text": "# Un essai",
+      "created": 1798262222,
+      "modified": 1798262223,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": []
+    },
+    {
+      "id": 28772195825104,
+      "text": "# Écrite par 1.1.0\n#essai/été\nLoyer **250** « ici »",
+      "created": 1798262239,
+      "modified": 1798262242,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "state_modified": 0,
+      "attachments": []
+    }
+  ],
+  "next_id": 28772195825104,
+  "settings": {
+    "theme": 5,
+    "font_size": 18.0,
+    "line_width": 720.0,
+    "line_spacing": 1.0,
+    "sort": "Title",
+    "show_previews": true,
+    "editor_font": "Sans",
+    "dim_markup": true,
+    "sidebar_width": 230.0,
+    "list_width": 320.0,
+    "other_theme": null,
+    "icon": 0,
+    "language": "Es",
+    "sync": {
+      "repo_url": "https://github.com/exemple/notes.git",
+      "branch": "main",
+      "token_in_keyring": false,
+      "auto": true,
+      "last_sync": 1798262232
+    }
+  },
+  "expanded_tags": [
+    "work"
+  ],
+  "synced_ids": [
+    28772195423424,
+    28772195423425,
+    28772195423426,
+    28772195423427,
+    28772195423428,
+    28772195423429,
+    28772195557504
+  ],
+  "synced_with": "https://github.com/exemple/notes main",
+  "synced_base": {
+    "28772195423424": {
+      "text": 3642859016792152851,
+      "attachments": {}
+    },
+    "28772195423425": {
+      "text": 12258954930908092546,
+      "attachments": {
+        "plan du jardin.png": 5441959985694926784
+      }
+    },
+    "28772195423426": {
+      "text": 16886314753458991755,
+      "attachments": {}
+    },
+    "28772195423427": {
+      "text": 14114647779436431478,
+      "attachments": {}
+    },
+    "28772195423428": {
+      "text": 8958904815409495018,
+      "attachments": {}
+    },
+    "28772195423429": {
+      "text": 12225287607833521947,
+      "attachments": {}
+    },
+    "28772195557504": {
+      "text": 11956888883926535450,
+      "attachments": {}
+    }
+  },
+  "sync_erased": [],
+  "read_images": true,
+  "read_scans": true
+}

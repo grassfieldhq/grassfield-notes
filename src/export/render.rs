@@ -6,6 +6,7 @@ use crate::fonts::{
     REGULAR_FACE as REGULAR,
 };
 use crate::markdown::Span;
+use crate::table::{Align, Table};
 use ab_glyph::{Font, OutlineCurve, PxScale, ScaleFont};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -55,7 +56,7 @@ impl Fonts {
     fn load() -> std::io::Result<Fonts> {
         let faces = doc_faces();
         if faces.len() <= MONO {
-            return Err(std::io::Error::other(crate::i18n::tr("police introuvable pour l'export")));
+            return Err(std::io::Error::other(crate::i18n::tr("police introuvable pour l’export")));
         }
         Ok(Fonts { faces, chosen: HashMap::new() })
     }
@@ -171,6 +172,76 @@ const LINK: [u8; 3] = [0x2f, 0x6e, 0x35];
 const PAPER: [u8; 3] = [0xf0, 0xf2, 0xec];
 const MARK: [u8; 3] = [0xf4, 0xeb, 0xa5];
 
+/// The widths of a table's columns: each as wide as its longest cell when all of them fit
+/// in `room`; else the widest ones give way, none under what an even share gives.
+fn column_widths(natural: &[f32], room: f32) -> Vec<f32> {
+    let mut widths = natural.to_vec();
+    let mut open: Vec<usize> = (0..widths.len()).collect();
+    let mut left = room;
+    while !open.is_empty() && open.iter().map(|k| natural[*k]).sum::<f32>() > left {
+        let share = left / open.len() as f32;
+        let (small, large): (Vec<usize>, Vec<usize>) = open.iter().partition(|k| natural[**k] <= share);
+        if small.is_empty() {
+            large.iter().for_each(|k| widths[*k] = share);
+            break;
+        }
+        left -= small.iter().map(|k| natural[*k]).sum::<f32>();
+        open = large;
+    }
+    widths
+}
+
+/// Draw a table from the height `y` down, on new pages when it needs them. Gives the height
+/// where it ends.
+fn table(t: &Table, g: &Geometry, fonts: &mut Fonts, pages: &mut Vec<Page>, mut y: f32) -> f32 {
+    let (size, pad) = (g.base * 0.95, g.base * 0.45);
+    let line_h = size * 1.4;
+    let cells: Vec<Vec<(Vec<Span>, Vec<Letter>)>> = t
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(n, row)| {
+            let one = |c: &String| {
+                let words = Table::spans(c);
+                let l = letters(&words, n == 0, false, size, fonts);
+                (words, l)
+            };
+            row.iter().map(one).collect()
+        })
+        .collect();
+    let long = |l: &[Letter]| l.iter().map(|l| l.width).sum::<f32>();
+    let natural: Vec<f32> =
+        (0..t.align.len()).map(|k| cells.iter().map(|r| long(&r[k].1)).fold(0.0, f32::max) + 2.0 * pad + 0.5).collect();
+    let widths = column_widths(&natural, g.width - 2.0 * g.margin);
+    let right = g.margin + widths.iter().sum::<f32>();
+    for row in &cells {
+        let lines: Vec<_> = row.iter().zip(&widths).map(|((_, l), w)| wrap(l, w - 2.0 * pad, false)).collect();
+        let h = lines.iter().map(Vec::len).max().unwrap_or(1) as f32 * line_h + pad;
+        if y + h > g.height - g.margin && y > g.margin {
+            pages.push(Page::default());
+            y = g.margin;
+        }
+        let Some(page) = pages.last_mut() else { return y };
+        let mut x = g.margin;
+        for ((((words, l), lines), w), align) in row.iter().zip(&lines).zip(&widths).zip(&t.align) {
+            for (i, line) in lines.iter().enumerate() {
+                let l = &l[line.clone()];
+                let free = (w - 2.0 * pad - long(l)).max(0.0);
+                let shift = match align {
+                    Align::Left => 0.0,
+                    Align::Center => free / 2.0,
+                    Align::Right => free,
+                };
+                put(page, l, words, x + pad + shift, y + pad * 0.5 + i as f32 * line_h, size, BLACK, false);
+            }
+            x += w;
+        }
+        y += h;
+        page.decos.push(Deco::Line { x1: g.margin, x2: right, y });
+    }
+    y
+}
+
 /// `keep` receives the pictures one by one, already reduced to the size they are shown at.
 fn layout(text: &str, g: &Geometry, fonts: &mut Fonts, dir: &Path, keep: &mut dyn FnMut(image::RgbImage)) -> Vec<Page> {
     let mut pages = vec![Page::default()];
@@ -209,6 +280,10 @@ fn layout(text: &str, g: &Geometry, fonts: &mut Fonts, dir: &Path, keep: &mut dy
                 continue;
             }
         }
+        if let Block::Table(t) = &b {
+            y = table(t, g, fonts, &mut pages, y + g.base * 0.3) + g.base * 0.7;
+            continue;
+        }
         let step = g.base * 1.7;
         let (size, indent, color, before, after) = match &b {
             Block::Heading(l, _) => {
@@ -228,7 +303,7 @@ fn layout(text: &str, g: &Geometry, fonts: &mut Fonts, dir: &Path, keep: &mut dy
             Block::Code(_) => (g.base * 0.9, g.base * 0.8, [0x44, 0x44, 0x44], 0.0, 0.0),
             Block::Rule => (g.base, 0.0, GRAY, g.base * 0.5, g.base * 0.5),
             Block::Blank => (g.base, 0.0, BLACK, 0.0, 0.0),
-            Block::Para(_) => (g.base, 0.0, BLACK, 0.0, g.base * 0.35),
+            Block::Para(_) | Block::Table(_) => (g.base, 0.0, BLACK, 0.0, g.base * 0.35),
             Block::Image(_) => (g.base, 0.0, GRAY, 0.0, g.base * 0.35),
         };
         let line_h = size * 1.45;
@@ -274,7 +349,7 @@ fn layout(text: &str, g: &Geometry, fonts: &mut Fonts, dir: &Path, keep: &mut dy
                 alone = [Span { text: super::image_placeholder(n), italic: true, ..Default::default() }];
                 &alone
             }
-            Block::Rule | Block::Blank => &[],
+            Block::Rule | Block::Blank | Block::Table(_) => &[],
         };
         let (is_code, is_heading) = (matches!(b, Block::Code(_)), matches!(b, Block::Heading(..)));
         let all = letters(list, is_heading, matches!(b, Block::Quote(_)), size, fonts);

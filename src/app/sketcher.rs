@@ -41,7 +41,7 @@ impl GrassApp {
                 None => {
                     // an empty page here would replace the drawing when saved
                     self.toast = Some((
-                        tr("Ce croquis ne peut pas être modifié : ses données sont illisibles. Son image reste intacte.").into(),
+                        tr("Ce croquis ne peut pas être modifié : ses données sont illisibles. Son image reste intacte.").into(),
                         0.0,
                     ));
                     return;
@@ -273,7 +273,7 @@ impl GrassApp {
         if ed.sketch.clone().sanitized().is_none() {
             self.notify(
                 ctx,
-                tr("Ce croquis contient trop de traits pour être enregistré : effacez-en quelques-uns, ou continuez dans un nouveau croquis."),
+                tr("Ce croquis contient trop de traits pour être enregistré : effacez-en quelques-uns, ou continuez dans un nouveau croquis."),
             );
             self.sketcher = Some(ed);
             return;
@@ -284,7 +284,7 @@ impl GrassApp {
             .clone()
             .unwrap_or_else(|| format!("{}-{}.png", tr("croquis"), chrono::Local::now().format("%Y%m%d-%H%M%S")));
         if let Err(e) = sketch::save(&ed.sketch, &dir.join(&name)) {
-            self.notify(ctx, crate::i18n::trf("Croquis non enregistré : {e}", &[("e", &e)]));
+            self.notify(ctx, crate::i18n::trf("Croquis non enregistré : {e}", &[("e", &e)]));
             self.sketcher = Some(ed);
             return;
         }
