@@ -56,6 +56,7 @@ pub enum Command {
     Settings,
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // written on D-Bus, which only Linux has
 struct Line {
     label: &'static str,
     /// its keys, as D-Bus menus name them: "Control+Shift+E" ("" for none)
