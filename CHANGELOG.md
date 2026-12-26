@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Notes are never lost
 - The screen shown when the library cannot be read says how many notes can be found again, and offers *Get my notes back*: every note that can be read in the file, and those of the last good copy. *Try again*, *Open the folder* and *Start a new notebook* stay. A library file that has disappeared is said the same way.
-- A copy of the library is kept for each of the last three days you opened it (`copies/`).
+- A copy of the library is kept for each of the last three days you opened it (`copies/`). A note erased for good is taken out of them too.
 - Notes lost with a damaged library come back from the sync repository, instead of being erased there.
 
 ### Changed
@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Tables: columns in line in the editor, `Tab` from cell to cell, *Insert a table*, and real tables in every export.
-- *Print…* (`Ctrl+P`), through the system's Print panel.
+- *Print…* (`Ctrl+P`), through the system's Print panel. The PDF made for it is removed once the panel has answered.
 - The app's menus in the desktop's menu bar (Grassfield, KDE): File, Edit, Format, Note and View, with their shortcuts and ticks.
 - Screen readers read the window: its buttons, its list and what is typed. Every row and button has a name, and a ring shows what the keyboard is on.
 - The desktop entry has a generic name and keywords: « bloc-notes », « notepad » and « texte » find the app.

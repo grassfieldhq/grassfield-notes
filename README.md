@@ -146,7 +146,7 @@ The token is kept in your system keyring (the Secret Service on Linux, the Keych
 | macOS | `~/Library/Application Support/grassfield-notes/` |
 | Windows | `%APPDATA%\grassfield-notes\` |
 
-The folder holds `library.json` (notes and settings), `attachments/` (pictures, sketches, scans), `copies/` (the notes as they were on each of the last three days you opened them) and `sync-repo/` (the local copy used for GitHub sync). It is private to your user account. Set the `GRASSFIELD_DATA` environment variable to a path like `/path/to/library.json` to use another location.
+The folder holds `library.json` (notes and settings), `attachments/` (pictures, sketches, scans), `copies/` (the notes as they were on each of the last three days you opened them, without those erased for good since) and `sync-repo/` (the local copy used for GitHub sync). It is private to your user account. Set the `GRASSFIELD_DATA` environment variable to a path like `/path/to/library.json` to use another location.
 
 Open, attach and export use your desktop's own Open and Save panels (through the XDG desktop portal on Linux). Without a portal, a built-in chooser is used and exports go to `~/Documents/Grassfield Notes/`.
 

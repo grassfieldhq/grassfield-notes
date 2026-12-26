@@ -82,6 +82,58 @@ pub fn keep_copy(json: &[u8]) {
     }
 }
 
+/// The copies that a new notebook left beside it (see `hold_last_copy`).
+fn held_copies() -> Vec<PathBuf> {
+    let stem = Library::data_path().file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let held = |p: &PathBuf| {
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        name.strip_prefix(&stem).is_some_and(|n| n.starts_with(".json.") && n.ends_with(".copy"))
+    };
+    let files = std::fs::read_dir(Library::data_dir()).map(|d| d.flatten().map(|e| e.path()).filter(held).collect());
+    files.unwrap_or_default()
+}
+
+/// Notes erased for good leave the copies too: a copy that holds one of them is written again
+/// with every other note, whole or not at all. False when one could not be: it is still as it
+/// was. (A copy that cannot be read is not touched: it gives no note back either.)
+pub fn forget(erased: &BTreeSet<u64>) -> bool {
+    use serde_json::Value;
+    let gone = |v: Option<&Value>| v.and_then(Value::as_u64).is_some_and(|id| erased.contains(&id));
+    let mut done = true;
+    for path in copies().into_iter().map(|(_, p)| p).chain(held_copies()) {
+        let bytes = match safefs::read_regular(&path, safefs::Links::Refuse, MAX_LIBRARY) {
+            Ok(b) => b,
+            Err(_) => {
+                done = false;
+                continue;
+            }
+        };
+        let Ok(old) = Library::parse(&bytes) else { continue };
+        if !old.notes.iter().any(|n| erased.contains(&n.id)) {
+            continue;
+        }
+        // (what this version does not know in the file stays in it)
+        let Ok(mut json) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        if let Some(notes) = json.get_mut("notes").and_then(Value::as_array_mut) {
+            notes.retain(|n| !gone(n.get("id")));
+        }
+        for list in ["synced_ids", "sync_erased"] {
+            if let Some(ids) = json.get_mut(list).and_then(Value::as_array_mut) {
+                ids.retain(|id| !gone(Some(id)));
+            }
+        }
+        if let Some(base) = json.get_mut("synced_base").and_then(Value::as_object_mut) {
+            base.retain(|id, _| !id.parse().is_ok_and(|id| erased.contains(&id)));
+        }
+        // it takes the place of the old one only once it is known to hold all the others
+        let new = serde_json::to_vec_pretty(&json).unwrap_or_default();
+        let others = old.notes.iter().filter(|n| !erased.contains(&n.id));
+        let whole = Library::parse(&new).is_ok_and(|l| l.notes.iter().eq(others));
+        done &= whole && safefs::write_atomic(&path, &new, 0o600).is_ok();
+    }
+    done
+}
+
 /// The latest copy that can be read, and its day.
 fn last_copy() -> Option<(String, Library)> {
     copies().into_iter().find_map(|(day, p)| {
@@ -122,7 +174,9 @@ pub fn damaged(why: String, bytes: Option<&[u8]>) -> Damaged {
 /// file's when it had them.
 fn join(file: Library, copy: Library) -> Library {
     let mut out = file;
-    for n in copy.notes {
+    let file_erased = out.erasing.clone();
+    // (a note erased for good may still be in a copy that could not be written again)
+    for n in copy.notes.into_iter().filter(|n| !file_erased.contains(&n.id)) {
         match out.notes.iter_mut().find(|m| m.id == n.id) {
             Some(m) if n.modified > m.modified => *m = n,
             Some(_) => {}

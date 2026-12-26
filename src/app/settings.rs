@@ -512,7 +512,7 @@ impl GrassApp {
             }
         });
         ui.label(
-            egui::RichText::new(crate::i18n::tr("Une copie de vos notes est gardée pour chacun des trois derniers jours où vous les avez ouvertes, dans le dossier « copies ». Une note effacée pour de bon y reste ces quelques jours."))
+            egui::RichText::new(crate::i18n::tr("Une copie de vos notes est gardée pour chacun des trois derniers jours où vous les avez ouvertes, dans le dossier « copies ». Une note effacée pour de bon en est retirée aussi."))
                 .size(12.5)
                 .color(t.muted),
         );

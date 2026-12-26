@@ -290,11 +290,22 @@ pub fn export_note_at(note: &Note, format: Format, path: &Path, pics: &Path) -> 
     Ok(path.to_path_buf())
 }
 
+/// Where the PDF of a print waits for the printer.
+fn print_dir() -> PathBuf {
+    Library::data_dir().join("print")
+}
+
+/// The PDF of a print is no longer needed: the Print panel has answered (it reads the file it
+/// was given, not its name), or this program starts again.
+pub fn forget_print_copy() {
+    let _ = safefs::remove_any(&print_dir());
+}
+
 /// The PDF of a note, for the printer: in a private folder of this program, under the
 /// note's name (a print queue shows it).
 pub fn print_copy(note: &Note, pics: &Path) -> std::io::Result<PathBuf> {
-    let dir = Library::data_dir().join("print");
-    // (the copies of earlier prints are no longer read by anyone)
+    let dir = print_dir();
+    // (the PDF of an earlier print, opened where there is no Print panel)
     safefs::remove_any(&dir)?;
     std::fs::create_dir_all(&dir)?;
     #[cfg(unix)]

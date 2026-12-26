@@ -61,7 +61,10 @@ pub fn ask(ctx: &eframe::egui::Context, title: String, ask: Ask, folder: Option<
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub enum Printed {
     Sent,
+    /// the panel's Cancel button
     Cancelled,
+    /// the panel ended in some other way, or is still waiting after a long time
+    NotSent,
     /// no Print panel on this system: the PDF, to be opened instead
     NoPanel(PathBuf),
     Failed(String),
@@ -78,7 +81,13 @@ pub fn print(
     std::thread::spawn(move || {
         let answer = match make() {
             Err(e) => Printed::Failed(e.to_string()),
-            Ok(pdf) => print_file(&title, &pdf).unwrap_or(Printed::NoPanel(pdf)),
+            Ok(pdf) => match print_file(&title, &pdf) {
+                Some(answer) => {
+                    crate::export::forget_print_copy();
+                    answer
+                }
+                None => Printed::NoPanel(pdf),
+            },
         };
         let _ = tx.send(answer);
         ctx.request_repaint();
@@ -103,12 +112,23 @@ fn print_file(title: &str, pdf: &Path) -> Option<Printed> {
             let request = proxy.print(None, title, &file, PrintOptions::default().set_modal(true)).await?;
             request.response()
         };
-        match within(ANSWER_TIMEOUT, async { Some(asked.await) }).await? {
-            Ok(()) => Some(Printed::Sent),
-            Err(ashpd::Error::Response(ResponseError::Cancelled)) => Some(Printed::Cancelled),
-            Err(_) => None,
+        match within(ANSWER_TIMEOUT, async { Some(asked.await) }).await {
+            Some(Ok(())) => Some(Printed::Sent),
+            // (the PDF is opened only where there is no panel: never after one, nor over one
+            // that is still waiting)
+            Some(Err(ashpd::Error::Response(ResponseError::Cancelled))) => Some(Printed::Cancelled),
+            Some(Err(e)) => was_asked(&e).then_some(Printed::NotSent),
+            None => Some(Printed::NotSent),
         }
     })
+}
+
+/// The request was accepted and ended without a choice: "cancelled" for the panel's Cancel
+/// button, "ended in some other way" for GTK's panels closed with Escape or with the window's
+/// own button. Any other error means that no panel was asked for.
+#[cfg(target_os = "linux")]
+fn was_asked(e: &ashpd::Error) -> bool {
+    matches!(e, ashpd::Error::Response(_))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -119,7 +139,6 @@ fn print_file(_: &str, _: &Path) -> Option<Printed> {
 #[cfg(target_os = "linux")]
 fn run(title: &str, ask: Ask, folder: Option<&Path>) -> Answer {
     use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
-    use ashpd::desktop::ResponseError;
     let folder = folder.filter(|f| f.is_dir());
     let show = async {
         let request = match ask {
@@ -166,7 +185,7 @@ fn run(title: &str, ask: Ask, folder: Option<&Path>) -> Answer {
     });
     match result {
         Some(Ok(files)) => Answer::Files(files.uris().iter().filter_map(|u| file_uri_to_path(u.as_str())).collect()),
-        Some(Err(ashpd::Error::Response(ResponseError::Cancelled))) => Answer::Cancelled,
+        Some(Err(e)) if was_asked(&e) => Answer::Cancelled,
         Some(Err(_)) | None => Answer::Unavailable,
     }
 }
@@ -245,6 +264,17 @@ pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_panel_closed_with_escape_is_a_closed_panel() {
+        use ashpd::desktop::ResponseError;
+        assert!(was_asked(&ashpd::Error::Response(ResponseError::Cancelled)));
+        assert!(was_asked(&ashpd::Error::Response(ResponseError::Other)));
+        // no portal, or one that refuses the request: no panel was asked for
+        assert!(!was_asked(&ashpd::Error::NoResponse));
+        assert!(!was_asked(&ashpd::Error::Zbus(ashpd::zbus::Error::InterfaceNotFound)));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

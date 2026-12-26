@@ -723,6 +723,105 @@ fn libraries_of_every_version_open_whole() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A note erased for good leaves the daily copies too, and they lose nothing else.
+#[test]
+fn a_note_erased_for_good_leaves_the_copies() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-erased-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    let mut lib = Library::default();
+    let ids: Vec<u64> = ["# Garder", "# Secret à effacer", "# Garder aussi"].map(|t| lib.new_note(t.into())).to_vec();
+    lib.save().unwrap();
+    // copies of other days, as another version may write them; one is damaged, one was held
+    let older = |text: &str| {
+        let mut old = lib.clone();
+        old.get_mut(ids[0]).unwrap().text = text.into();
+        old.synced_ids = ids.iter().copied().collect();
+        old.synced_base = ids.iter().map(|id| (*id, SyncBase::default())).collect();
+        let mut json = serde_json::to_value(&old).unwrap();
+        json["d'une autre version"] = serde_json::json!({ "reste": [1, 2.5] });
+        serde_json::to_vec(&json).unwrap()
+    };
+    let (first, second) = (dir.join("copies/library-2020-01-01.json"), dir.join("copies/library-2020-01-02.json"));
+    let held = dir.join("library.json.20200103-101500.copy");
+    std::fs::write(&first, older("# Garder, avant")).unwrap();
+    std::fs::write(&second, &older("# Garder")[..200]).unwrap();
+    std::fs::write(&held, older("# Garder, encore avant")).unwrap();
+    let damaged = std::fs::read(&second).unwrap();
+    let today = std::fs::read_dir(dir.join("copies")).unwrap().flatten().map(|e| e.path()).max().unwrap();
+    let whole = [&first, &held, &today].map(|p| std::fs::read(p).unwrap());
+
+    // where the copies cannot be written again, they stay whole and the erasing is remembered
+    #[cfg(unix)]
+    if unsafe { libc::geteuid() } != 0 {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |m| std::fs::set_permissions(dir.join("copies"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        assert_eq!(lib.erase(|n| n.id == ids[1]), 1);
+        lib.save().unwrap();
+        mode(0o700);
+        assert_eq!([&first, &today].map(|p| std::fs::read(p).unwrap()), [whole[0].clone(), whole[2].clone()]);
+        let Loaded::Ready(again) = Library::load() else { panic!("not read") };
+        assert_eq!(again.erasing.iter().copied().collect::<Vec<_>>(), [ids[1]]);
+        // (and a library damaged at that moment does not bring the note back)
+        let good = std::fs::read(&path).unwrap();
+        let mut bad = good.clone();
+        let at = bad.windows(6).position(|w| w == b"Garder").unwrap();
+        bad[at] = 0xff;
+        std::fs::write(&path, bad).unwrap();
+        let Loaded::Unreadable(d) = Library::load() else { panic!("read as a good library") };
+        assert!(d.count() == 2 && d.found.unwrap().get(ids[1]).is_none());
+        std::fs::write(&path, good).unwrap();
+        lib = *again;
+    }
+    lib.erase(|n| n.id == ids[1]);
+    lib.save().unwrap();
+    for (p, was) in [(&first, &whole[0]), (&held, &whole[1]), (&today, &whole[2])] {
+        let now = std::fs::read_to_string(p).unwrap();
+        assert!(!now.contains("Secret") && !now.contains(&ids[1].to_string()), "{}", p.display());
+        let (was, now) = (Library::parse(was).unwrap(), Library::parse(now.as_bytes()).unwrap());
+        for id in [ids[0], ids[2]] {
+            assert_eq!(was.get(id), now.get(id), "{}", p.display());
+        }
+        assert_eq!(
+            (now.notes.len(), now.synced_ids.len(), now.synced_base.len() % 2),
+            (2, was.synced_ids.len().min(2), 0)
+        );
+    }
+    assert!(std::fs::read_to_string(&first).unwrap().contains("d'une autre version"));
+    assert_eq!(std::fs::read(&second).unwrap(), damaged, "a copy that cannot be read is not touched");
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(lib.erasing.is_empty() && !json.contains("erasing") && !json.contains("Secret"));
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The PDF made for the printer is in a folder of its own, closed to the others, and goes.
+#[test]
+fn the_pdf_of_a_print_does_not_stay() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-print-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::env::set_var("GRASSFIELD_DATA", dir.join("library.json"));
+    let print = |text: &str| crate::export::print_copy(&note(text), &dir).unwrap();
+    let first = print("# Facture\n\n250");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(first.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    // another print takes its place, and none is left at the end
+    let second = print("# Lettre");
+    assert!(!first.exists() && second.exists() && second.starts_with(&dir));
+    crate::export::forget_print_copy();
+    assert!(!second.parent().unwrap().exists());
+    crate::export::forget_print_copy();
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A library that is there and cannot be read is never written over: it is put aside whole,
 /// and its notes come back from it and from the copy of the day before.
 #[test]

@@ -246,7 +246,7 @@ impl GrassApp {
             }
         }
         let mut unreadable = None;
-        let mut first_start = false;
+        let mut to_save = false;
         let lib_seen = library_time();
         let lib = if screenshot.is_some() {
             let mut l = Library::sample();
@@ -254,15 +254,22 @@ impl GrassApp {
             l
         } else {
             Library::secure_data_dir();
+            if lock.is_some() {
+                // the PDF of a print that this program did not see end
+                export::forget_print_copy();
+            }
             match Library::load() {
                 Loaded::Ready(l) => {
                     if persist {
                         rescue::keep_copy_of(&l);
+                        // (notes erased for good that a copy still holds)
+                        to_save = !l.erasing.is_empty();
                     }
                     *l
                 }
                 Loaded::Missing => {
-                    first_start = persist;
+                    // example notes are saved at once, so other windows and later starts see the same
+                    to_save = persist;
                     Library::sample()
                 }
                 Loaded::Unreadable(d) => {
@@ -288,8 +295,7 @@ impl GrassApp {
             filter: Filter::All,
             query: String::new(),
             selected: first,
-            // example notes are saved at once, so other windows and later starts see the same
-            dirty: first_start,
+            dirty: to_save,
             last_change: 0.0,
             persist,
             lock,
@@ -549,6 +555,7 @@ impl GrassApp {
                     rescue::keep_copy_of(&l);
                 }
                 self.show_library(*l);
+                self.dirty = self.persist && !self.lib.erasing.is_empty();
             }
             Loaded::Missing => {
                 self.unreadable = None;
@@ -1026,6 +1033,7 @@ impl GrassApp {
         self.print_panel = None;
         match answer {
             Printed::Cancelled => {}
+            Printed::NotSent => self.notify(ctx, crate::i18n::tr("La note n’a pas été imprimée.")),
             Printed::Sent => self.notify(ctx, crate::i18n::tr("Envoyé à l’impression")),
             // (no Print panel here: the PDF opens, to be printed from there)
             Printed::NoPanel(pdf) => {

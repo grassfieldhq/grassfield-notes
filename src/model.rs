@@ -9,7 +9,7 @@ pub fn now() -> i64 {
     chrono::Local::now().timestamp()
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Note {
     pub id: u64,
     pub text: String,
@@ -536,6 +536,9 @@ pub struct Library {
     /// unless they are restored.
     #[serde(default)]
     pub sync_erased: BTreeSet<u64>,
+    /// Notes erased for good that the daily copies may still hold (see `save`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub erasing: BTreeSet<u64>,
     /// Empty pictures (and scanned PDFs) were read again since their reader is installed.
     #[serde(default)]
     pub read_images: bool,
@@ -662,11 +665,14 @@ impl Library {
         Ok(to)
     }
 
-    /// Delete the notes for good, with their documents.
+    /// Delete the notes for good, with their documents. They leave the daily copies too, at
+    /// the next save.
     pub fn erase(&mut self, gone: impl Fn(&Note) -> bool) -> usize {
         let before = self.notes.len();
+        let erasing = &mut self.erasing;
         self.notes.retain(|n| {
             if gone(n) {
+                erasing.insert(n.id);
                 let dir = Self::attachment_dir(n.id);
                 if crate::safefs::is_real_dir(&dir) {
                     let _ = std::fs::remove_dir_all(dir);
@@ -743,7 +749,22 @@ impl Library {
         }
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Save the notes. Those erased for good then leave the daily copies: a copy that cannot
+    /// be written again (a full disk) stays as it is, and is tried at each save until it can.
+    pub fn save(&mut self) -> std::io::Result<()> {
+        // (a note erased here may have come back from another computer, where it was changed)
+        let here: BTreeSet<u64> = self.notes.iter().map(|n| n.id).collect();
+        self.erasing.retain(|id| !here.contains(id));
+        self.write()?;
+        if !self.erasing.is_empty() && crate::rescue::forget(&self.erasing) {
+            self.erasing.clear();
+            // (the list alone changes: the next save would do as well)
+            let _ = self.write();
+        }
+        Ok(())
+    }
+
+    fn write(&self) -> std::io::Result<()> {
         let p = Self::data_path();
         Self::ensure_data_dir()?;
         let s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
