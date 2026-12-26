@@ -56,8 +56,8 @@ pub struct Sketch {
 pub const MAX_POINTS: usize = 100_000;
 /// Widest line a sketch may draw.
 pub const MAX_WIDTH: f32 = 400.0;
-/// Most pixel visits drawing a sketch may take (each segment visits the pixels of its own
-/// box): hand-drawn sketches use a few million, a hostile one is refused.
+/// Most pixel visits drawing a sketch may take (each segment visits the pixels around it,
+/// row by row): hand-drawn sketches use a few million, a hostile one is refused.
 const MAX_WORK: f64 = 1.0e8;
 
 impl Sketch {
@@ -88,11 +88,15 @@ impl Sketch {
                 return None;
             }
             for (a, b) in segments(st) {
-                let (x0, y0, x1, y1) = seg_box(a, b, st.width / 2.0, w as u32, h as u32);
-                work += (x1.saturating_sub(x0) as f64 + 1.0) * (y1.saturating_sub(y0) as f64 + 1.0);
-            }
-            if work > MAX_WORK {
-                return None;
+                let half = st.width / 2.0;
+                let (y0, y1) = seg_rows(a, b, half, h as u32);
+                for y in y0..=y1 {
+                    let (x0, x1) = seg_span(a, b, half, y, w as u32);
+                    work += x1.saturating_sub(x0) as f64 + 1.0;
+                }
+                if work > MAX_WORK {
+                    return None;
+                }
             }
         }
         Some(self)
@@ -108,13 +112,29 @@ fn segments(st: &Stroke) -> Vec<([f32; 2], [f32; 2])> {
     }
 }
 
-/// The pixels a segment can touch, inside a `w` x `h` canvas (inclusive bounds).
-fn seg_box(a: [f32; 2], b: [f32; 2], half: f32, w: u32, h: u32) -> (u32, u32, u32, u32) {
-    let x0 = ((a[0].min(b[0]) - half - 1.0).floor().max(0.0)) as u32;
-    let y0 = ((a[1].min(b[1]) - half - 1.0).floor().max(0.0)) as u32;
-    let x1 = ((a[0].max(b[0]) + half + 1.0).ceil().min(w as f32 - 1.0)).max(0.0) as u32;
-    let y1 = ((a[1].max(b[1]) + half + 1.0).ceil().min(h as f32 - 1.0)).max(0.0) as u32;
-    (x0, y0, x1, y1)
+/// The rows a segment can touch, on a canvas `h` pixels high (inclusive).
+fn seg_rows(a: [f32; 2], b: [f32; 2], half: f32, h: u32) -> (u32, u32) {
+    let y0 = (a[1].min(b[1]) - half - 1.0).floor().max(0.0) as u32;
+    let y1 = (a[1].max(b[1]) + half + 1.0).ceil().min(h as f32 - 1.0).max(0.0) as u32;
+    (y0, y1)
+}
+
+/// The pixels a segment can touch in row `y`, on a canvas `w` pixels wide (inclusive): only
+/// those around the part of the segment that is near this row, so a long diagonal costs
+/// its length and not the whole page.
+fn seg_span(a: [f32; 2], b: [f32; 2], half: f32, y: u32, w: u32) -> (u32, u32) {
+    let reach = half + 1.0;
+    let (py, dy) = (y as f32 + 0.5, b[1] - a[1]);
+    let (mut t0, mut t1) = (0.0, 1.0);
+    if dy.abs() > 1.0e-3 {
+        let (u, v) = ((py - reach - a[1]) / dy, (py + reach - a[1]) / dy);
+        t0 = u.min(v).clamp(0.0, 1.0);
+        t1 = u.max(v).clamp(0.0, 1.0);
+    }
+    let (u, v) = (a[0] + t0 * (b[0] - a[0]), a[0] + t1 * (b[0] - a[0]));
+    let x0 = (u.min(v) - reach).floor().max(0.0) as u32;
+    let x1 = (u.max(v) + reach).ceil().min(w as f32 - 1.0).max(0.0) as u32;
+    (x0, x1)
 }
 
 impl Default for Sketch {
@@ -167,11 +187,12 @@ pub fn rasterize(sk: &Sketch) -> image::RgbaImage {
         }
         let half = st.width.clamp(0.0, MAX_WIDTH) / 2.0;
         // one coverage value per pixel and stroke (the closest segment wins), so
-        // translucent ink doesn't pile up; each segment only visits the pixels of its box
+        // translucent ink doesn't pile up; each segment only visits the pixels around it
         let mut touched: Vec<u32> = Vec::new();
         for (a, b) in segments(st) {
-            let (x0, y0, x1, y1) = seg_box(a, b, half, w, h);
+            let (y0, y1) = seg_rows(a, b, half, h);
             for y in y0..=y1 {
+                let (x0, x1) = seg_span(a, b, half, y, w);
                 for x in x0..=x1 {
                     let d2 = seg_dist2(x as f32 + 0.5, y as f32 + 0.5, a, b);
                     let c = (half + 0.5 - d2.sqrt()).clamp(0.0, 1.0);
@@ -199,14 +220,21 @@ pub fn rasterize(sk: &Sketch) -> image::RgbaImage {
     img
 }
 
-/// Write the picture and its editable data.
+/// Write the picture and its editable data, each one whole or not at all.
 pub fn save(sk: &Sketch, png: &Path) -> std::io::Result<()> {
     if let Some(d) = png.parent() {
         std::fs::create_dir_all(d)?;
     }
-    rasterize(sk).save(png).map_err(std::io::Error::other)?;
-    let json = serde_json::to_string(sk).map_err(std::io::Error::other)?;
-    std::fs::write(sidecar(png), json)
+    let mut picture = std::io::Cursor::new(Vec::new());
+    rasterize(sk).write_to(&mut picture, image::ImageFormat::Png).map_err(std::io::Error::other)?;
+    let json = serde_json::to_vec(sk).map_err(std::io::Error::other)?;
+    crate::safefs::write_atomic(&sidecar(png), &json, 0o600)?;
+    crate::safefs::write_atomic(png, picture.get_ref(), 0o600)
+}
+
+/// The name of a sketch's data file, next to its picture.
+pub fn sidecar_name(picture: &str) -> String {
+    format!("{picture}.sketch.json")
 }
 
 #[cfg(test)]
@@ -233,12 +261,36 @@ mod tests {
         assert!(many.sanitized().is_none());
         let diagonals: Vec<[f32; 2]> =
             (0..2000).map(|k| if k % 2 == 0 { [0.0, 0.0] } else { [CANVAS_W, CANVAS_H] }).collect();
-        assert!(Sketch { strokes: vec![stroke(diagonals, 2.0)], ..Default::default() }.sanitized().is_none());
+        assert!(Sketch { strokes: vec![stroke(diagonals, 400.0)], ..Default::default() }.sanitized().is_none());
         // a hand-drawn sketch is kept as it is
         let line: Vec<[f32; 2]> =
             (0..500).map(|k| [100.0 + k as f32, 200.0 + (k as f32 / 10.0).sin() * 30.0]).collect();
         let normal = Sketch { strokes: vec![stroke(line, 4.0); 40], ..Default::default() };
         assert_eq!(normal.clone().sanitized(), Some(normal));
+    }
+
+    #[test]
+    fn many_long_ruler_lines_stay_editable() {
+        // corner to corner, 900 times: each line only costs its own length
+        let line = |k: usize| stroke(vec![[0.0, (k % 80) as f32 * 10.0], [CANVAS_W, 700.0]], 4.0);
+        let sk = Sketch { strokes: (0..900).map(line).collect(), ..Default::default() };
+        assert_eq!(sk.clone().sanitized(), Some(sk));
+    }
+
+    #[test]
+    fn lines_are_drawn_whole() {
+        // drawing row by row leaves no pixel of the line out, whatever its slope
+        for (a, b) in [([10.0, 10.0], [900.0, 700.0]), ([900.0, 20.0], [20.0, 25.0]), ([300.0, 700.0], [303.0, 9.0])] {
+            let sk = Sketch { strokes: vec![stroke(vec![a, b], 9.0)], ..Default::default() };
+            let img = rasterize(&sk);
+            for y in 0..img.height() {
+                for x in 0..img.width() {
+                    let d = seg_dist2(x as f32 + 0.5, y as f32 + 0.5, a, b).sqrt();
+                    let dark = img.get_pixel(x, y).0[0] < 128;
+                    assert!(if d < 4.4 { dark } else { d < 5.6 || !dark }, "{x},{y}: {d}");
+                }
+            }
+        }
     }
 
     #[test]

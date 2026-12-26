@@ -14,6 +14,8 @@ mod table_b;
 mod table_c;
 #[path = "i18n_d.rs"]
 mod table_d;
+#[path = "i18n_e.rs"]
+mod table_e;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -78,23 +80,63 @@ pub fn lang() -> Lang {
     Lang::from_index(CURRENT.load(Ordering::Relaxed))
 }
 
-/// The computer's language (from LC_ALL / LC_MESSAGES / LANG), English when unsupported.
+/// The computer's language, English when unsupported. Asked once: it is needed often.
 pub fn system() -> Lang {
-    for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
-        if let Ok(v) = std::env::var(var) {
-            let v = v.to_lowercase();
-            if v.is_empty() || v == "c" || v.starts_with("c.") || v == "posix" {
-                continue;
+    static S: OnceLock<Lang> = OnceLock::new();
+    *S.get_or_init(|| {
+        for var in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
+            if let Some(l) = std::env::var(var).ok().and_then(|v| from_locale(&v)) {
+                return l;
             }
-            for l in ALL {
-                if v.starts_with(l.code()) {
-                    return l;
-                }
-            }
-            return Lang::En;
         }
+        system_locale().and_then(|v| from_locale(&v)).unwrap_or(Lang::En)
+    })
+}
+
+/// The language of a name like "fr_FR.UTF-8" or "fr-CA": English when it is one the app
+/// doesn't speak, None when the name says nothing ("C", "POSIX").
+fn from_locale(name: &str) -> Option<Lang> {
+    let v = name.trim().trim_matches(['"', '(', ')', ',']).to_lowercase();
+    if v.is_empty() || v == "c" || v.starts_with("c.") || v == "posix" {
+        return None;
     }
-    Lang::En
+    let code = v.split(['_', '-', '.', '@', ':']).next().unwrap_or("");
+    Some(ALL.into_iter().find(|l| l.code() == code).unwrap_or(Lang::En))
+}
+
+/// The interface language chosen in Windows.
+#[cfg(target_os = "windows")]
+fn system_locale() -> Option<String> {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // SAFETY: takes nothing and returns a number
+    let id = unsafe { GetUserDefaultUILanguage() };
+    // the low ten bits are the language, the others the country
+    let code = match id & 0x3FF {
+        0x07 => "de",
+        0x09 => "en",
+        0x0A => "es",
+        0x0C => "fr",
+        0x10 => "it",
+        0x16 => "pt",
+        _ => return None,
+    };
+    Some(code.into())
+}
+
+/// The first of the preferred languages of macOS (apps opened from the Finder get no LANG).
+#[cfg(target_os = "macos")]
+fn system_locale() -> Option<String> {
+    let out = std::process::Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    text.lines().map(|l| l.trim()).find(|l| !l.is_empty() && !l.starts_with(['(', ')'])).map(|l| l.to_string())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn system_locale() -> Option<String> {
+    None
 }
 
 type Row = [&'static str; 6];
@@ -103,9 +145,7 @@ fn table() -> &'static HashMap<&'static str, Row> {
     static T: OnceLock<HashMap<&'static str, Row>> = OnceLock::new();
     T.get_or_init(|| {
         let mut m = HashMap::new();
-        for row in
-            table_a::ROWS.iter().chain(table_b::ROWS.iter()).chain(table_c::ROWS.iter()).chain(table_d::ROWS.iter())
-        {
+        for row in [table_a::ROWS, table_b::ROWS, table_c::ROWS, table_d::ROWS, table_e::ROWS].into_iter().flatten() {
             m.insert(row[0], *row);
         }
         m
@@ -152,6 +192,12 @@ pub fn trf_in(l: Lang, fr: &'static str, args: &[(&str, &dyn std::fmt::Display)]
         s = s.replace(&format!("{{{name}}}"), &value.to_string());
     }
     s
+}
+
+/// This French text has a row in the tables.
+#[cfg(test)]
+pub fn known(fr: &str) -> bool {
+    table().contains_key(fr)
 }
 
 #[cfg(test)]

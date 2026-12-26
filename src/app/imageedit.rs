@@ -20,6 +20,16 @@ pub(super) struct ImageEditor {
     aspect: Option<f32>,
     scale: f32,
     drag: Option<(Drag, [f32; 4], [f32; 2])>,
+    turned: bool,
+    /// the picture shown is the one kept from before the first crop
+    from_original: bool,
+    was_sketch: bool,
+}
+
+/// Before its first crop, a picture is kept next to the new one under this name (only on
+/// this computer), so that one can always go back to it.
+pub(super) fn original_name(name: &str) -> String {
+    format!("{name}.original")
 }
 
 impl ImageEditor {
@@ -41,6 +51,23 @@ impl ImageEditor {
         (x, y, cw, ch)
     }
 
+    /// Nothing is cut, turned or made smaller.
+    fn whole(&self) -> bool {
+        self.crop == [0.0, 0.0, 1.0, 1.0] && self.scale == 1.0 && !self.turned
+    }
+
+    pub(super) fn changed(&self) -> bool {
+        self.from_original || !self.whole()
+    }
+
+    fn turn(&mut self, ctx: &egui::Context, img: image::RgbaImage) {
+        self.img = img;
+        self.turned = true;
+        self.crop = [0.0, 0.0, 1.0, 1.0];
+        self.apply_aspect();
+        self.refresh_texture(ctx);
+    }
+
     /// Largest centred crop with the chosen proportions.
     fn apply_aspect(&mut self) {
         let Some(a) = self.aspect else { return };
@@ -58,23 +85,26 @@ impl ImageEditor {
 impl GrassApp {
     pub(super) fn open_image_editor(&mut self, ctx: &egui::Context, note_id: u64, name: String) {
         let path = Library::attachment_dir(note_id).join(&name);
-        match image::open(&path) {
-            Ok(img) => {
-                let mut ed = ImageEditor {
-                    note_id,
-                    name,
-                    img: img.to_rgba8(),
-                    tex: None,
-                    crop: [0.0, 0.0, 1.0, 1.0],
-                    aspect: None,
-                    scale: 1.0,
-                    drag: None,
-                };
-                ed.refresh_texture(ctx);
-                self.image_editor = Some(ed);
-            }
-            Err(e) => self.notify(ctx, trf("Image illisible : {e}", &[("e", &e)])),
-        }
+        // (read like everywhere else: by content, upright, with limits)
+        let Some(img) = attach::load_picture(&path, crate::safefs::Links::Refuse) else {
+            self.notify(ctx, trf("Image illisible : {e}", &[("e", &name)]));
+            return;
+        };
+        let mut ed = ImageEditor {
+            note_id,
+            was_sketch: crate::sketch::sidecar(&path).exists(),
+            name,
+            img: img.to_rgba8(),
+            tex: None,
+            crop: [0.0, 0.0, 1.0, 1.0],
+            aspect: None,
+            scale: 1.0,
+            drag: None,
+            turned: false,
+            from_original: false,
+        };
+        ed.refresh_texture(ctx);
+        self.image_editor = Some(ed);
     }
 
     pub(super) fn image_editor_window(&mut self, ctx: &egui::Context) {
@@ -119,21 +149,35 @@ impl GrassApp {
                     }
                     ui.add_space(12.0);
                     if ui.button(tr("↺ Pivoter à gauche")).clicked() {
-                        ed.img = image::imageops::rotate270(&ed.img);
-                        ed.crop = [0.0, 0.0, 1.0, 1.0];
-                        ed.apply_aspect();
-                        ed.refresh_texture(ui.ctx());
+                        let img = image::imageops::rotate270(&ed.img);
+                        ed.turn(ui.ctx(), img);
                     }
                     if ui.button(tr("↻ Pivoter à droite")).clicked() {
-                        ed.img = image::imageops::rotate90(&ed.img);
-                        ed.crop = [0.0, 0.0, 1.0, 1.0];
-                        ed.apply_aspect();
-                        ed.refresh_texture(ui.ctx());
+                        let img = image::imageops::rotate90(&ed.img);
+                        ed.turn(ui.ctx(), img);
                     }
                     if ui.button(tr("Réinitialiser")).clicked() {
                         ed.crop = [0.0, 0.0, 1.0, 1.0];
                         ed.aspect = None;
                         ed.scale = 1.0;
+                    }
+                    let original = Library::attachment_dir(ed.note_id).join(original_name(&ed.name));
+                    if !ed.from_original
+                        && original.is_file()
+                        && ui
+                            .button(tr("Revenir à l'original"))
+                            .on_hover_text(tr("Reprendre l'image telle qu'elle était avant tout recadrage"))
+                            .clicked()
+                    {
+                        if let Some(img) = attach::load_picture(&original, crate::safefs::Links::Refuse) {
+                            ed.img = img.to_rgba8();
+                            ed.from_original = true;
+                            ed.turned = false;
+                            ed.crop = [0.0, 0.0, 1.0, 1.0];
+                            ed.aspect = None;
+                            ed.scale = 1.0;
+                            ed.refresh_texture(ui.ctx());
+                        }
                     }
                 });
                 ui.add_space(6.0);
@@ -167,12 +211,13 @@ impl GrassApp {
                 };
                 let resp = ui.interact(area.expand(10.0), Id::unique("crop-area"), Sense::drag());
                 if resp.drag_started() {
-                    if let Some(pos) = resp.interact_pointer_pos() {
+                    // where the button went down: a quick hand is already far from the corner
+                    if let Some(pos) = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos()) {
                         let r = to_screen(ed.crop);
                         let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
                         let kind = if let Some(i) = corners.iter().position(|c| c.distance(pos) < 14.0) {
                             Drag::Corner(i as u8)
-                        } else if r.contains(pos) {
+                        } else if r.contains(pos) && ed.crop != [0.0, 0.0, 1.0, 1.0] {
                             Drag::Move
                         } else {
                             Drag::New(to_norm(pos))
@@ -314,65 +359,171 @@ impl GrassApp {
                     });
                 });
             });
+        // a question is open over the picture: keys belong to it
+        if self.confirm.is_some() {
+            self.image_editor = Some(ed);
+            return;
+        }
         if save {
+            if !ed.changed() {
+                return;
+            }
+            if ed.was_sketch {
+                self.confirm = Some(Confirm::CropSketch);
+                self.image_editor = Some(ed);
+                return;
+            }
             self.save_image_edit(ctx, ed);
             return;
         }
-        if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            return;
+        if close || escape(ctx) {
+            if !ed.changed() {
+                return;
+            }
+            self.confirm = Some(Confirm::LeaveCrop);
         }
         self.image_editor = Some(ed);
     }
 
-    fn save_image_edit(&mut self, ctx: &egui::Context, ed: ImageEditor) {
-        let (x, y, cw, ch) = ed.crop_px();
-        let cropped = image::imageops::crop_imm(&ed.img, x, y, cw, ch).to_image();
-        let (fw, fh) =
-            (((cw as f32) * ed.scale).round().max(1.0) as u32, ((ch as f32) * ed.scale).round().max(1.0) as u32);
-        let out = if (fw, fh) != (cw, ch) {
-            image::imageops::resize(&cropped, fw, fh, image::imageops::FilterType::Lanczos3)
-        } else {
-            cropped
-        };
+    pub(super) fn save_image_edit(&mut self, ctx: &egui::Context, ed: ImageEditor) {
         let dir = Library::attachment_dir(ed.note_id);
-        let lower = ed.name.to_lowercase();
-        // keep PNG/JPEG files in place; other formats are saved as PNG next to them
-        let new_name = if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-            ed.name.clone()
-        } else {
-            let stem = ed.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&ed.name);
-            format!("{stem}.png")
-        };
-        let path = dir.join(&new_name);
-        let result = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
-            image::DynamicImage::ImageRgba8(out).to_rgb8().save_with_format(&path, image::ImageFormat::Jpeg)
-        } else {
-            out.save_with_format(&path, image::ImageFormat::Png)
-        };
-        if let Err(e) = result {
-            self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
-            return;
-        }
-        if new_name != ed.name {
-            let _ = std::fs::remove_file(dir.join(&ed.name));
-        }
-        // a cropped sketch is no longer the drawing it came from
-        let _ = std::fs::remove_file(crate::sketch::sidecar(&dir.join(&ed.name)));
-        self.thumbs.invalidate(ed.note_id, &ed.name);
-        self.thumbs.invalidate(ed.note_id, &new_name);
-        if let Some(n) = self.lib.get_mut(ed.note_id) {
-            if let Some(a) = n.attachments.iter_mut().find(|a| a.name == ed.name) {
-                a.name = new_name.clone();
-                a.read = false; // read the text again
-                a.text.clear();
+        match write_edit(&dir, &ed) {
+            Err(e) => {
+                self.notify(ctx, trf("Image non enregistrée : {e}", &[("e", &e)]));
+                self.image_editor = Some(ed);
             }
-            if new_name != ed.name {
-                n.text = n.text.replace(&format!("]({})", ed.name), &format!("]({new_name})"));
+            Ok((new_name, fw, fh)) => {
+                self.thumbs.invalidate(ed.note_id, &ed.name);
+                self.thumbs.invalidate(ed.note_id, &new_name);
+                if let Some(n) = self.lib.get_mut(ed.note_id) {
+                    if let Some(a) = n.attachments.iter_mut().find(|a| a.name == ed.name) {
+                        a.name = new_name.clone();
+                        a.read = false; // read the text again
+                        a.text.clear();
+                    }
+                    if new_name != ed.name {
+                        n.text = model::replace_image_lines(&n.text, &ed.name, Some(&new_name));
+                    }
+                    n.modified = now();
+                }
+                self.layout_cache = None;
+                self.mark_dirty(ctx);
+                self.notify(ctx, trf("Image enregistrée ({w} × {h} px)", &[("w", &fw), ("h", &fh)]));
             }
-            n.modified = now();
         }
-        self.layout_cache = None;
-        self.mark_dirty(ctx);
-        self.notify(ctx, trf("Image enregistrée ({w} × {h} px)", &[("w", &fw), ("h", &fh)]));
+    }
+}
+
+/// Write an edited picture in the note's folder `dir`: whole or not at all, after keeping
+/// the original. Returns its name (PNG and JPEG keep theirs, others become PNG) and size.
+fn write_edit(dir: &std::path::Path, ed: &ImageEditor) -> Result<(String, u32, u32), String> {
+    use crate::safefs::{copy_regular, write_atomic, Links};
+    let io = |e: std::io::Error| crate::safefs::reason(&e);
+    let (path, kept) = (dir.join(&ed.name), dir.join(original_name(&ed.name)));
+    let strokes = crate::sketch::sidecar(&path);
+    // back to the original as it was, byte for byte
+    let kept_kind = attach::kind_of(&kept, Links::Refuse);
+    let lower = ed.name.to_lowercase();
+    let jpeg = lower.ends_with(".jpg") || lower.ends_with(".jpeg");
+    let named_alike = match kept_kind {
+        Some(attach::Kind::Png) => lower.ends_with(".png"),
+        Some(attach::Kind::Jpeg) => jpeg,
+        _ => false,
+    };
+    if ed.from_original && ed.whole() && named_alike {
+        copy_regular(&kept, Links::Refuse, &path, attach::MAX_PICTURE_BYTES, 0o600).map_err(io)?;
+        let _ = std::fs::rename(crate::sketch::sidecar(&kept), &strokes); // a sketch again
+        let _ = std::fs::remove_file(&kept);
+        return Ok((ed.name.clone(), ed.img.width(), ed.img.height()));
+    }
+    let (x, y, cw, ch) = ed.crop_px();
+    let cropped = image::imageops::crop_imm(&ed.img, x, y, cw, ch).to_image();
+    let (fw, fh) = (((cw as f32) * ed.scale).round().max(1.0) as u32, ((ch as f32) * ed.scale).round().max(1.0) as u32);
+    let out = if (fw, fh) != (cw, ch) {
+        image::imageops::resize(&cropped, fw, fh, image::imageops::FilterType::Lanczos3)
+    } else {
+        cropped
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    if jpeg {
+        let rgb = attach::on_white(&image::DynamicImage::ImageRgba8(out));
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 92).encode_image(&rgb)
+    } else {
+        out.write_to(&mut bytes, image::ImageFormat::Png)
+    }
+    .map_err(|e| e.to_string())?;
+    // PNG and JPEG files keep their name; other formats become a PNG of a free name
+    let name = if jpeg || lower.ends_with(".png") {
+        ed.name.clone()
+    } else {
+        let stem = ed.name.rsplit_once('.').map(|(s, _)| s).unwrap_or(&ed.name);
+        textedit::free_name(dir, stem)
+    };
+    let new_kept = dir.join(original_name(&name));
+    if kept.is_file() {
+        if kept != new_kept {
+            std::fs::rename(&kept, &new_kept).map_err(io)?;
+        }
+    } else {
+        copy_regular(&path, Links::Refuse, &new_kept, attach::MAX_PICTURE_BYTES, 0o600).map_err(io)?;
+    }
+    write_atomic(&dir.join(&name), bytes.get_ref(), 0o600).map_err(io)?;
+    // a cropped sketch is no longer the drawing it came from: its strokes stay with the original
+    let _ = std::fs::rename(&strokes, crate::sketch::sidecar(&new_kept));
+    if name != ed.name {
+        let _ = std::fs::remove_file(&path);
+    }
+    Ok((name, fw, fh))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn editor(dir: &std::path::Path, name: &str) -> ImageEditor {
+        let img = attach::load_picture(&dir.join(name), crate::safefs::Links::Refuse).unwrap();
+        ImageEditor {
+            note_id: 1,
+            name: name.into(),
+            img: img.to_rgba8(),
+            tex: None,
+            crop: [0.0, 0.0, 0.5, 1.0],
+            aspect: None,
+            scale: 1.0,
+            drag: None,
+            turned: false,
+            from_original: false,
+            was_sketch: false,
+        }
+    }
+
+    #[test]
+    fn a_crop_can_always_be_undone() {
+        let dir = std::env::temp_dir().join(format!("gf-crop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut img = image::RgbImage::from_pixel(80, 40, image::Rgb([200, 40, 40]));
+        img.put_pixel(3, 3, image::Rgb([0, 0, 255]));
+        img.save(dir.join("p.jpg")).unwrap();
+        std::fs::write(crate::sketch::sidecar(&dir.join("p.jpg")), "traits").unwrap();
+        let before = std::fs::read(dir.join("p.jpg")).unwrap();
+        assert_eq!(write_edit(&dir, &editor(&dir, "p.jpg")).unwrap(), ("p.jpg".into(), 40, 40));
+        assert_eq!(write_edit(&dir, &editor(&dir, "p.jpg")).unwrap(), ("p.jpg".into(), 20, 40));
+        assert!(!crate::sketch::sidecar(&dir.join("p.jpg")).exists());
+        // back to the original, bytes and strokes included
+        let mut ed = editor(&dir, "p.jpg.original");
+        ed.name = "p.jpg".into();
+        ed.crop = [0.0, 0.0, 1.0, 1.0];
+        ed.from_original = true;
+        assert_eq!(write_edit(&dir, &ed).unwrap(), ("p.jpg".into(), 80, 40));
+        assert_eq!(std::fs::read(dir.join("p.jpg")).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(crate::sketch::sidecar(&dir.join("p.jpg"))).unwrap(), "traits");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "nothing is left behind");
+        // another format becomes a PNG, never over a picture that is already there
+        img.save(dir.join("q.bmp")).unwrap();
+        img.save(dir.join("q.png")).unwrap();
+        assert_eq!(write_edit(&dir, &editor(&dir, "q.bmp")).unwrap().0, "q 2.png");
+        assert!(!dir.join("q.bmp").exists() && dir.join("q 2.png.original").exists());
+        assert_eq!(image::open(dir.join("q.png")).unwrap().width(), 80);
     }
 }

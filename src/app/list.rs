@@ -58,7 +58,7 @@ impl GrassApp {
                         .on_hover_text(crate::i18n::tr("Effacer pour de bon toutes les notes de la corbeille"))
                         .clicked()
                     {
-                        self.confirm_empty_trash = true;
+                        self.actions.push(Action::Ask(Confirm::EmptyTrash));
                     }
                 } else {
                     let b = ui
@@ -269,7 +269,7 @@ impl GrassApp {
                         // footer: todo progress and tags
                         let fy = rect.bottom() - 22.0;
                         let mut fx = left;
-                        let (done, total) = n.todo_counts();
+                        let (done, total) = self.lib.todos_of(n);
                         if total > 0 {
                             let col = if done == total { t.accent_text } else { t.muted };
                             let g = p.layout_no_wrap(format!("☑ {done}/{total}"), FontId::proportional(11.0), col);
@@ -319,7 +319,7 @@ impl GrassApp {
                 ui.close();
             }
             if ui.button(crate::i18n::tr("✖  Effacer pour de bon")).clicked() {
-                actions.push(Action::DeleteForever(id));
+                actions.push(Action::Ask(Confirm::DeleteForever(id)));
                 ui.close();
             }
             return;
@@ -340,7 +340,7 @@ impl GrassApp {
             ui.close();
         }
         if ui.button(crate::i18n::tr("📎  Joindre un document…")).clicked() {
-            actions.push(Action::PickFiles(Purpose::Attach));
+            actions.push(Action::AttachTo(id));
             ui.close();
         }
         ui.menu_button(crate::i18n::tr("📤  Exporter"), |ui| {

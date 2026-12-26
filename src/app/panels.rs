@@ -117,77 +117,70 @@ impl GrassApp {
         let Some((old, mut new)) = self.rename_tag.clone() else { return };
         let mut close = false;
         let mut apply = false;
-        egui::Window::new(crate::i18n::tr("Renommer le tag"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(crate::i18n::trf("Nouveau nom pour #{old} :", &[("old", &old as &dyn std::fmt::Display)]));
-                let r = ui.text_edit_singleline(&mut new);
-                r.request_focus();
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
+        let t = self.theme();
+        let clean = model::clean_tag(&new);
+        dialog(ctx, "rename-tag").show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(
+                egui::RichText::new(crate::i18n::tr("Renommer le tag"))
+                    .font(FontId::new(16.0, FontFamily::Name("bold".into())))
+                    .color(t.text),
+            );
+            ui.add_space(6.0);
+            ui.label(crate::i18n::trf("Nouveau nom pour #{old} :", &[("old", &old as &dyn std::fmt::Display)]));
+            let r = ui.text_edit_singleline(&mut new);
+            r.request_focus();
+            // what will really be written in the notes
+            let note = match &clean {
+                Some(c) if *c != new.trim().trim_start_matches('#') => format!("→ #{c}"),
+                Some(_) => String::new(),
+                None => crate::i18n::tr(
+                    "Un tag contient des lettres, des chiffres, « - » ou « _ », et pas seulement des chiffres.",
+                )
+                .to_string(),
+            };
+            ui.label(egui::RichText::new(note).size(12.0).color(t.muted));
+            ui.add_space(6.0);
+            if clean.is_some() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                apply = true;
+            }
+            if escape(ui.ctx()) {
+                close = true;
+            }
+            ui.horizontal(|ui| {
+                if ui.add_enabled(clean.is_some(), egui::Button::new(crate::i18n::tr("Renommer"))).clicked() {
                     apply = true;
                 }
-                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(crate::i18n::tr("Annuler")).clicked() {
                     close = true;
                 }
-                ui.horizontal(|ui| {
-                    if ui.button(crate::i18n::tr("Renommer")).clicked() {
-                        apply = true;
-                    }
-                    if ui.button(crate::i18n::tr("Annuler")).clicked() {
-                        close = true;
-                    }
-                });
             });
-        if apply {
-            let clean = new.trim().trim_start_matches('#').replace(' ', "-").to_lowercase();
-            if !clean.is_empty() && clean != old {
-                self.lib.rename_tag(&old, &clean);
-                if self.filter == Filter::Tag(old.clone()) {
-                    self.filter = Filter::Tag(clean.clone());
-                }
-                self.notify(
-                    ctx,
-                    crate::i18n::trf(
-                        "#{old} renommé en #{clean}",
-                        &[("old", &old as &dyn std::fmt::Display), ("clean", &clean as &dyn std::fmt::Display)],
-                    ),
-                );
-                self.mark_dirty(ctx);
-            }
-            self.rename_tag = None;
-        } else if close {
-            self.rename_tag = None;
+        });
+        self.rename_tag = if close || apply { None } else { Some((old.clone(), new.clone())) };
+        let Some(clean) = model::clean_tag(&new).filter(|c| apply && *c != old) else { return };
+        // a tag that already exists: both become one, which cannot be undone
+        let inside = clean.strip_prefix(old.as_str()).is_some_and(|r| r.starts_with('/'));
+        if self.lib.notes_with_tag(&clean) > 0 && !inside {
+            self.confirm = Some(Confirm::MergeTag(old, clean));
         } else {
-            self.rename_tag = Some((old, new));
+            self.apply_rename(ctx, &old, &clean);
         }
     }
 
-    pub(super) fn confirm_window(&mut self, ctx: &egui::Context) {
-        if !self.confirm_empty_trash {
-            return;
+    pub(super) fn apply_rename(&mut self, ctx: &egui::Context, old: &str, new: &str) {
+        self.lib.rename_tag(old, new);
+        if self.filter == Filter::Tag(old.to_string()) {
+            self.filter = Filter::Tag(new.to_string());
         }
-        let n = self.lib.count(&Filter::Trash);
-        egui::Window::new(crate::i18n::tr("Vider la corbeille ?"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.label(crate::i18n::trf(
-                    "{n} note(s) seront effacées pour de bon.",
-                    &[("n", &n as &dyn std::fmt::Display)],
-                ));
-                ui.horizontal(|ui| {
-                    if ui.button(crate::i18n::tr("Vider")).clicked() {
-                        self.actions.push(Action::EmptyTrash);
-                        self.confirm_empty_trash = false;
-                    }
-                    if ui.button(crate::i18n::tr("Annuler")).clicked() {
-                        self.confirm_empty_trash = false;
-                    }
-                });
-            });
+        self.notify(
+            ctx,
+            crate::i18n::trf(
+                "#{old} renommé en #{clean}",
+                &[("old", &old as &dyn std::fmt::Display), ("clean", &new as &dyn std::fmt::Display)],
+            ),
+        );
+        self.layout_cache = None;
+        self.mark_dirty(ctx);
     }
 
     /// Links and files are shown in full before anything opens them.
@@ -211,7 +204,7 @@ impl GrassApp {
             }
         };
         let mut go = None;
-        egui::Modal::new(Id::unique("confirm-open")).show(ctx, |ui| {
+        dialog(ctx, "confirm-open").show(ctx, |ui| {
             ui.set_max_width(520.0);
             ui.label(egui::RichText::new(title).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
             ui.add_space(6.0);
@@ -229,7 +222,7 @@ impl GrassApp {
                 if ui.button(crate::i18n::tr("Ouvrir")).clicked() {
                     go = Some(true);
                 }
-                if ui.button(crate::i18n::tr("Annuler")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if ui.button(crate::i18n::tr("Annuler")).clicked() || escape(ui.ctx()) {
                     go = Some(false);
                 }
             });
@@ -260,7 +253,8 @@ impl GrassApp {
         let now_t = ctx.input(|i| i.time);
         if start == 0.0 {
             self.toast = Some((msg.clone(), now_t));
-        } else if now_t - start > 3.5 {
+        // long messages stay long enough to be read
+        } else if now_t - start > 3.5f64.max(msg.chars().count() as f64 / 18.0) {
             self.toast = None;
             return;
         }
@@ -272,6 +266,7 @@ impl GrassApp {
                 egui::Frame::new().fill(t.sidebar_bg).corner_radius(10.0).inner_margin(Margin::symmetric(16, 10)).show(
                     ui,
                     |ui| {
+                        ui.set_max_width(640.0);
                         ui.label(egui::RichText::new(msg).color(t.sidebar_text));
                     },
                 );

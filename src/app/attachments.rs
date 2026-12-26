@@ -3,7 +3,7 @@
 use super::*;
 
 impl GrassApp {
-    pub(super) fn attachments_bar(&mut self, ui: &mut egui::Ui, id: u64, trashed: bool) {
+    pub(super) fn attachments_bar(&mut self, ui: &mut egui::Ui, id: u64, locked: bool) {
         let t = self.theme();
         let Some(note) = self.lib.get(id) else { return };
         let list = note.attachments.clone();
@@ -77,7 +77,12 @@ impl GrassApp {
                             let status = if self.reader.is_reading(id, &a.name) {
                                 crate::i18n::tr("Lecture du texte…").to_string()
                             } else if !a.read {
-                                crate::i18n::tr("En attente de lecture").to_string()
+                                let tools = attach::tools();
+                                if if a.is_pdf() { tools.pdf } else { tools.ocr } {
+                                    crate::i18n::tr("En attente de lecture").to_string()
+                                } else {
+                                    crate::i18n::tr("Texte non lu : outil absent").to_string()
+                                }
                             } else if a.text.is_empty() {
                                 crate::i18n::tr("Aucun texte trouvé").to_string()
                             } else {
@@ -112,10 +117,7 @@ impl GrassApp {
                                 let path = Library::attachment_dir(id).join(&name);
                                 if crate::sketch::sidecar(&path).exists()
                                     && ui
-                                        .add_enabled(
-                                            !trashed,
-                                            egui::Button::new(crate::i18n::tr("Modifier le croquis")),
-                                        )
+                                        .add_enabled(!locked, egui::Button::new(crate::i18n::tr("Modifier le croquis")))
                                         .clicked()
                                 {
                                     self.actions.push(Action::EditSketch(id, name.clone()));
@@ -124,7 +126,7 @@ impl GrassApp {
                                 if is_image
                                     && ui
                                         .add_enabled(
-                                            !trashed,
+                                            !locked,
                                             egui::Button::new(crate::i18n::tr("Recadrer / redimensionner…")),
                                         )
                                         .clicked()
@@ -134,7 +136,7 @@ impl GrassApp {
                                 }
                                 if ui
                                     .add_enabled(
-                                        has_text && !trashed,
+                                        has_text && !locked,
                                         egui::Button::new(crate::i18n::tr("Insérer le texte reconnu dans la note")),
                                     )
                                     .clicked()
@@ -143,15 +145,15 @@ impl GrassApp {
                                     ui.close();
                                 }
                                 if ui
-                                    .add_enabled(!trashed, egui::Button::new(crate::i18n::tr("Retirer de la note")))
+                                    .add_enabled(!locked, egui::Button::new(crate::i18n::tr("Retirer de la note")))
                                     .clicked()
                                 {
-                                    self.actions.push(Action::RemoveAttachment(id, name.clone()));
+                                    self.actions.push(Action::Ask(Confirm::RemoveAttachment(id, name.clone())));
                                     ui.close();
                                 }
                             });
                         }
-                        if !trashed {
+                        if !locked {
                             let (r, resp) = ui.allocate_exact_size(Vec2::new(90.0, 112.0), Sense::click());
                             ui.painter().rect_stroke(
                                 r,
@@ -174,7 +176,7 @@ impl GrassApp {
                                 t.muted,
                             );
                             if resp.clicked() {
-                                self.actions.push(Action::PickFiles(Purpose::Attach));
+                                self.actions.push(Action::AttachTo(id));
                             }
                         }
                     });

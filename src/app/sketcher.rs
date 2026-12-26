@@ -9,6 +9,8 @@ pub(super) struct SketchEditor {
     /// existing attachment being edited
     name: Option<String>,
     sketch: Sketch,
+    /// the strokes as last saved
+    saved: Vec<sketch::Stroke>,
     tool: Tool,
     color: [u8; 3],
     size: f32,
@@ -32,11 +34,24 @@ const PALETTE: [[u8; 3]; 9] = [
 impl GrassApp {
     /// Open the sketch window for a new sketch, or to edit an existing one.
     pub(super) fn open_sketch(&mut self, note_id: u64, name: Option<String>) {
-        let sk =
-            name.as_ref().and_then(|n| sketch::load(&Library::attachment_dir(note_id).join(n))).unwrap_or_default();
+        let sk = match &name {
+            None => Sketch::default(),
+            Some(n) => match sketch::load(&Library::attachment_dir(note_id).join(n)) {
+                Some(sk) => sk,
+                None => {
+                    // an empty page here would replace the drawing when saved
+                    self.toast = Some((
+                        tr("Ce croquis ne peut pas être modifié : ses données sont illisibles. Son image reste intacte.").into(),
+                        0.0,
+                    ));
+                    return;
+                }
+            },
+        };
         self.sketcher = Some(SketchEditor {
             note_id,
             name,
+            saved: sk.strokes.clone(),
             sketch: sk,
             tool: Tool::Pen,
             color: PALETTE[0],
@@ -200,6 +215,7 @@ impl GrassApp {
                     }
                     if ui.add_enabled(!ed.sketch.strokes.is_empty(), egui::Button::new(tr("Tout effacer"))).clicked() {
                         ed.undo.push(std::mem::take(&mut ed.sketch.strokes));
+                        ed.redo.clear();
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let b = egui::Button::new(
@@ -216,8 +232,25 @@ impl GrassApp {
                     });
                 });
             });
-        let ctrl_z = ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z)));
-        if ctrl_z {
+        // a question is open over the drawing: keys belong to it
+        if self.confirm.is_some() {
+            self.sketcher = Some(ed);
+            return;
+        }
+        // (redo first: Ctrl+Z also matches Ctrl+Shift+Z)
+        let (redo, undo) = ctx.input_mut(|i| {
+            let shift = Modifiers::COMMAND | Modifiers::SHIFT;
+            (
+                i.consume_shortcut(&KeyboardShortcut::new(shift, Key::Z))
+                    || i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Y)),
+                i.consume_shortcut(&KeyboardShortcut::new(Modifiers::COMMAND, Key::Z)),
+            )
+        });
+        if redo {
+            if let Some(next) = ed.redo.pop() {
+                ed.undo.push(std::mem::replace(&mut ed.sketch.strokes, next));
+            }
+        } else if undo {
             if let Some(prev) = ed.undo.pop() {
                 ed.redo.push(std::mem::replace(&mut ed.sketch.strokes, prev));
             }
@@ -226,13 +259,25 @@ impl GrassApp {
             self.save_sketch(ctx, ed);
             return;
         }
-        if close || ctx.input(|i| i.key_pressed(Key::Escape)) {
-            return;
+        if close || escape(ctx) {
+            if !ed.changed() {
+                return;
+            }
+            self.confirm = Some(Confirm::LeaveSketch);
         }
         self.sketcher = Some(ed);
     }
 
-    fn save_sketch(&mut self, ctx: &egui::Context, ed: SketchEditor) {
+    pub(super) fn save_sketch(&mut self, ctx: &egui::Context, ed: SketchEditor) {
+        // what could not be opened again is not saved: the drawing stays open
+        if ed.sketch.clone().sanitized().is_none() {
+            self.notify(
+                ctx,
+                tr("Ce croquis contient trop de traits pour être enregistré : effacez-en quelques-uns, ou continuez dans un nouveau croquis."),
+            );
+            self.sketcher = Some(ed);
+            return;
+        }
         let dir = Library::attachment_dir(ed.note_id);
         let name = ed
             .name
@@ -240,6 +285,7 @@ impl GrassApp {
             .unwrap_or_else(|| format!("{}-{}.png", tr("croquis"), chrono::Local::now().format("%Y%m%d-%H%M%S")));
         if let Err(e) = sketch::save(&ed.sketch, &dir.join(&name)) {
             self.notify(ctx, crate::i18n::trf("Croquis non enregistré : {e}", &[("e", &e)]));
+            self.sketcher = Some(ed);
             return;
         }
         self.thumbs.invalidate(ed.note_id, &name);
@@ -273,13 +319,24 @@ impl GrassApp {
         if at > 0 && !n.text[..at].ends_with('\n') {
             ins.push('\n');
         }
-        ins.push_str(&format!("![]({name})\n"));
+        ins.push_str(&crate::model::image_line(name));
+        ins.push('\n');
         n.text.insert_str(at, &ins);
         n.modified = now();
+        if cursor.is_some() {
+            // the next picture goes after this one
+            let c = n.text[..at + ins.len() - 1].chars().count();
+            self.cursor = Some((c, c));
+        }
     }
 }
 
 impl SketchEditor {
+    /// There is something here that is not in the note yet.
+    pub(super) fn changed(&self) -> bool {
+        self.sketch.strokes != self.saved
+    }
+
     /// A small drawing, used only for the screenshot check.
     pub(super) fn demo(&mut self) {
         let mut wave = Vec::new();

@@ -3,7 +3,6 @@
 pub const ROWS: &[[&str; 6]] = &[
     // messages
     ["Ce printemps, essayer une prairie fleurie", "This spring, try a wildflower meadow", "Esta primavera, probar un prado florido", "Diesen Frühling eine Blumenwiese ausprobieren", "Questa primavera, provare un prato fiorito", "Nesta primavera, experimentar um prado florido"],
-    ["Échec de l'enregistrement : {e}", "Saving failed: {e}", "Error al guardar: {e}", "Speichern fehlgeschlagen: {e}", "Salvataggio non riuscito: {e}", "Falha ao guardar: {e}"],
     ["Note épinglée", "Note pinned", "Nota fijada", "Notiz angeheftet", "Nota fissata", "Nota fixada"],
     ["Note désépinglée", "Note unpinned", "Nota desfijada", "Notiz gelöst", "Nota sbloccata", "Nota desafixada"],
     ["Note archivée", "Note archived", "Nota archivada", "Notiz archiviert", "Nota archiviata", "Nota arquivada"],
@@ -55,12 +54,6 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Largeur de ligne", "Line width", "Ancho de línea", "Zeilenbreite", "Larghezza della riga", "Largura da linha"],
     ["Symboles Markdown", "Markdown symbols", "Símbolos Markdown", "Markdown-Zeichen", "Simboli Markdown", "Símbolos Markdown"],
     ["Atténuer les symboles (**, #, ~~…)", "Fade the symbols (**, #, ~~…)", "Atenuar los símbolos (**, #, ~~…)", "Zeichen abschwächen (**, #, ~~…)", "Attenua i simboli (**, #, ~~…)", "Atenuar os símbolos (**, #, ~~…)"],
-    ["Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l'emporte.",
-     "Your notes are copied to a GitHub repository as Markdown files (one file per note, attached documents included). On another computer, enter the same repository to get your notes back. If a note changes on both sides, the most recent one wins.",
-     "Tus notas se copian en un repositorio de GitHub como archivos Markdown (un archivo por nota, documentos adjuntos incluidos). En otro ordenador, indica el mismo repositorio para recuperar tus notas. Si una nota cambia en ambos lados, gana la más reciente.",
-     "Deine Notizen werden als Markdown-Dateien in ein GitHub-Repository kopiert (eine Datei pro Notiz, angehängte Dokumente inklusive). Gib auf einem anderen Computer dasselbe Repository an, um deine Notizen wiederzufinden. Ändert sich eine Notiz auf beiden Seiten, gewinnt die neueste.",
-     "Le tue note vengono copiate in un repository GitHub come file Markdown (un file per nota, documenti allegati inclusi). Su un altro computer, indica lo stesso repository per ritrovare le tue note. Se una nota cambia da entrambe le parti, vince la più recente.",
-     "As suas notas são copiadas para um repositório GitHub como ficheiros Markdown (um ficheiro por nota, documentos anexados incluídos). Noutro computador, indique o mesmo repositório para recuperar as suas notas. Se uma nota mudar dos dois lados, a mais recente prevalece."],
     ["Dépôt", "Repository", "Repositorio", "Repository", "Repository", "Repositório"],
     ["Créez d'abord un dépôt vide et privé sur github.com.", "First create an empty, private repository on github.com.", "Crea primero un repositorio vacío y privado en github.com.", "Erstelle zuerst ein leeres, privates Repository auf github.com.", "Crea prima un repository vuoto e privato su github.com.", "Crie primeiro um repositório vazio e privado em github.com."],
     ["Adresse du dépôt", "Repository address", "Dirección del repositorio", "Repository-Adresse", "Indirizzo del repository", "Endereço do repositório"],
@@ -152,7 +145,6 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Synchronisation Grassfield Notes — {0}", "Grassfield Notes sync — {0}", "Sincronización de Grassfield Notes — {0}", "Grassfield-Notes-Synchronisierung — {0}", "Sincronizzazione Grassfield Notes — {0}", "Sincronização Grassfield Notes — {0}"],
     ["git commit a échoué : {e}", "git commit failed: {e}", "git commit falló: {e}", "git commit fehlgeschlagen: {e}", "git commit non riuscito: {e}", "git commit falhou: {e}"],
     ["Envoi vers GitHub impossible : {0}", "Could not send to GitHub: {0}", "No se pudo enviar a GitHub: {0}", "Senden an GitHub fehlgeschlagen: {0}", "Impossibile inviare a GitHub: {0}", "Não foi possível enviar para o GitHub: {0}"],
-    ["Synchronisé : {0} reçue(s), {1} supprimée(s), {2} note(s) dans le dépôt", "Synced: {0} received, {1} deleted, {2} note(s) in the repository", "Sincronizado: {0} recibida(s), {1} borrada(s), {2} nota(s) en el repositorio", "Synchronisiert: {0} empfangen, {1} gelöscht, {2} Notiz(en) im Repository", "Sincronizzato: {0} ricevuta/e, {1} eliminata/e, {2} nota/e nel repository", "Sincronizado: {0} recebida(s), {1} apagada(s), {2} nota(s) no repositório"],
     // export
     ["Texte brut (.txt)", "Plain text (.txt)", "Texto sin formato (.txt)", "Reiner Text (.txt)", "Testo semplice (.txt)", "Texto simples (.txt)"],
     ["Texte enrichi (.rtf)", "Rich text (.rtf)", "Texto enriquecido (.rtf)", "Rich Text (.rtf)", "Testo formattato (.rtf)", "Texto formatado (.rtf)"],

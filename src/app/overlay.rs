@@ -7,7 +7,6 @@ pub(super) struct Input<'a> {
     pub text: &'a str,
     pub galley: &'a egui::Galley,
     pub gpos: Pos2,
-    pub clip: Rect,
     pub resp: &'a egui::Response,
     pub width: f32,
     pub font_size: f32,
@@ -42,26 +41,18 @@ pub(super) fn paint(ui: &egui::Ui, inp: &Input) -> Output {
     let t = inp.theme;
     let (galley, gpos, resp, w) = (inp.galley, inp.gpos, inp.resp, inp.width);
     let pointer = resp.interact_pointer_pos();
-    let painter = ui.painter_at(inp.clip);
+    // as wide as the column: the text's own box may be much narrower than a picture
+    let column = Rect::from_x_y_ranges((gpos.x - 4.0)..=(gpos.x + w + 4.0), ui.clip_rect().y_range());
+    let painter = ui.painter_at(column.intersect(ui.clip_rect()));
     let mut ci = 0usize;
     let mut bi = 0usize;
-    let mut in_fence = false;
+    let mut fences = crate::inline::Fences::default();
     for line in inp.text.split_inclusive('\n') {
         let trimmed = line.trim_start_matches([' ', '\t']);
-        let fence_line = trimmed.starts_with("```");
-        if fence_line {
-            in_fence = !in_fence;
-        }
+        let plain_text = fences.feed(line) == crate::inline::LineKind::Text;
         let indent = line.len() - trimmed.len();
-        let state = if in_fence || fence_line {
-            None
-        } else if trimmed.starts_with("- [ ] ") || trimmed.starts_with("* [ ] ") {
-            Some(false)
-        } else if ["- [x] ", "- [X] ", "* [x] ", "* [X] "].iter().any(|p| trimmed.starts_with(p)) {
-            Some(true)
-        } else {
-            None
-        };
+        // (with a space after it: the box replaces "- [ ]" while the line is written)
+        let state = model::todo_state(line).filter(|_| plain_text && trimmed[5..].starts_with(' '));
         if let Some(done) = state {
             let s = ci + indent; // indent is ASCII, so chars == bytes
             let r1 = galley.pos_from_cursor(egui::text::CCursor::new(s));
@@ -92,7 +83,7 @@ pub(super) fn paint(ui: &egui::Ui, inp: &Input) -> Output {
                 }
             }
         }
-        if !in_fence && !fence_line {
+        if plain_text {
             // horizontal rules
             let tr = line.trim();
             if tr == "---" || tr == "***" || tr == "___" {

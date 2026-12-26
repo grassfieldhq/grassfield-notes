@@ -1,6 +1,7 @@
 //! The Grassfield Notes window: sidebar, note list, editor and info panel.
 
 mod attachments;
+mod confirm;
 mod editor;
 mod files;
 mod imageedit;
@@ -16,7 +17,7 @@ use crate::export::{self, Format};
 use crate::filepicker::{FilePicker, Purpose};
 use crate::markdown::{self, MdStyle};
 use crate::model::{
-    self, format_date, format_full_date, now, tag_spans, wiki_links, word_count, EditorFont, Filter, Library, SortMode,
+    self, format_date, format_full_date, now, wiki_links, word_count, EditorFont, Filter, Library, Loaded, SortMode,
 };
 use crate::theme::{self, Theme};
 use crate::{attach, icons, sync};
@@ -65,7 +66,32 @@ enum SecretOp {
     Forget,
 }
 
+/// A question asked before something that cannot be undone.
+#[derive(Clone, Debug, PartialEq)]
+enum Confirm {
+    EmptyTrash,
+    DeleteForever(u64),
+    RemoveAttachment(u64, String),
+    DeleteTag(String),
+    /// rename a tag to one that already exists: (old, new)
+    MergeTag(String, String),
+    /// a sync would put this many notes in the trash
+    SyncErase(usize),
+    /// leave the sketch without keeping it
+    LeaveSketch,
+    /// leave the picture's crop without keeping it
+    LeaveCrop,
+    /// a cropped sketch becomes a plain picture
+    CropSketch,
+    /// the notes could not be saved and the window is closing
+    QuitUnsaved,
+    /// put an unreadable library aside and start a new one
+    StartOver,
+}
+
 enum Action {
+    /// ask first
+    Ask(Confirm),
     Select(u64),
     TogglePin(u64),
     ToggleArchive(u64),
@@ -83,6 +109,8 @@ enum Action {
     StartRenameTag(String),
     DeleteTag(String),
     PickFiles(Purpose),
+    /// choose documents for this note
+    AttachTo(u64),
     RemoveAttachment(u64, String),
     InsertAttachmentText(u64, String),
     OpenAttachment(u64, String),
@@ -99,7 +127,23 @@ pub struct GrassApp {
     selected: Option<u64>,
     dirty: bool,
     last_change: f64,
+    /// this window owns the library: it saves what changes
     persist: bool,
+    /// kept as long as this window owns the library
+    lock: Option<instance_lock::Lock>,
+    /// the saved notes could not be read: nothing is shown nor saved over them
+    unreadable: Option<String>,
+    /// the last save failed: shown until one works
+    save_error: Option<String>,
+    last_save_try: f64,
+    /// the library file as last read by a window that doesn't own it
+    lib_seen: Option<std::time::SystemTime>,
+    last_follow: f64,
+    confirm: Option<Confirm>,
+    /// a note just made here, with its first text: dropped if nothing is written in it
+    fresh_note: Option<(u64, String)>,
+    /// the note documents are being chosen for
+    attach_to: Option<u64>,
     focus_mode: bool,
     show_info: bool,
     show_settings: bool,
@@ -113,7 +157,6 @@ pub struct GrassApp {
     focus_editor: bool,
     focus_search: bool,
     rename_tag: Option<(String, String)>,
-    confirm_empty_trash: bool,
     applied_theme: Option<usize>,
     frame_no: u64,
     screenshot: Option<PathBuf>,
@@ -127,6 +170,10 @@ pub struct GrassApp {
     thumbs: attach::Thumbs,
     sync_job: Option<sync::Job>,
     sync_status: Option<(bool, String)>,
+    /// the user asked for the running sync (its result is always shown)
+    sync_asked: bool,
+    /// how the last sync ended
+    sync_status_before: Option<bool>,
     /// token typed in the settings, not yet handed to the keyring
     token_input: String,
     secret_job: Option<(SecretOp, std::sync::mpsc::Receiver<Result<(), String>>)>,
@@ -153,22 +200,30 @@ pub struct GrassApp {
     pending_open: Option<OpenRequest>,
     /// a file in conflict waits for the user's choice
     conflict_prompt: Option<files::ConflictPrompt>,
-    /// every conflict is settled: the window may close
-    quit_confirmed: bool,
+    /// files brought in from other windows, deleted once the notes are saved
+    inbox_taken: Vec<PathBuf>,
     last_inbox_check: f64,
-    last_lock_beat: f64,
     started: std::time::Instant,
+}
+
+/// Escape was pressed. It closes one thing: whatever is under it does not see the key.
+fn escape(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+}
+
+/// A question or a small form over the window.
+fn dialog(ctx: &egui::Context, name: &'static str) -> egui::Modal {
+    let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(Margin::same(18));
+    egui::Modal::new(Id::unique(name)).frame(frame)
 }
 
 impl GrassApp {
     pub fn new(_ctx: &egui::Context, screenshot: Option<PathBuf>, open: Vec<PathBuf>) -> Self {
         // Screenshots use the built-in sample notes and never touch the saved library.
         // When another window already has the library open, this one only reads it.
-        let other_instance = screenshot.is_none() && instance_lock::held_by_other();
-        let persist = screenshot.is_none() && !other_instance;
-        if persist {
-            instance_lock::take();
-        }
+        let lock = if screenshot.is_some() { None } else { instance_lock::take() };
+        let other_instance = screenshot.is_none() && lock.is_none();
+        let mut persist = lock.is_some();
         // pick the language before example notes are made
         crate::i18n::set(crate::i18n::system());
         if screenshot.is_some() {
@@ -182,10 +237,29 @@ impl GrassApp {
                 }
             }
         }
-        let mut lib = if persist { Library::load_or_sample() } else { Library::sample() };
-        if !persist {
-            lib.settings.language = Some(crate::i18n::lang());
-        }
+        let mut unreadable = None;
+        let mut first_start = false;
+        let lib_seen = library_time();
+        let lib = if screenshot.is_some() {
+            let mut l = Library::sample();
+            l.settings.language = Some(crate::i18n::lang());
+            l
+        } else {
+            Library::secure_data_dir();
+            match Library::load() {
+                Loaded::Ready(l) => *l,
+                Loaded::Missing => {
+                    first_start = persist;
+                    Library::sample()
+                }
+                Loaded::Unreadable(e) => {
+                    // an empty library that is never saved: the file stays as it is
+                    unreadable = Some(e);
+                    persist = false;
+                    Library::default()
+                }
+            }
+        };
         if let Some(l) = lib.settings.language {
             crate::i18n::set(l);
         }
@@ -195,9 +269,19 @@ impl GrassApp {
             filter: Filter::All,
             query: String::new(),
             selected: first,
-            dirty: false,
+            // example notes are saved at once, so other windows and later starts see the same
+            dirty: first_start,
             last_change: 0.0,
             persist,
+            lock,
+            unreadable,
+            save_error: None,
+            last_save_try: f64::NEG_INFINITY,
+            lib_seen,
+            last_follow: 0.0,
+            confirm: None,
+            fresh_note: None,
+            attach_to: None,
             focus_mode: false,
             show_info: false,
             show_settings: false,
@@ -210,7 +294,6 @@ impl GrassApp {
             focus_editor: false,
             focus_search: false,
             rename_tag: None,
-            confirm_empty_trash: false,
             applied_theme: None,
             frame_no: 0,
             screenshot,
@@ -224,6 +307,8 @@ impl GrassApp {
             thumbs: attach::Thumbs::default(),
             sync_job: None,
             sync_status: None,
+            sync_asked: false,
+            sync_status_before: None,
             token_input: String::new(),
             secret_job: None,
             secret_status: None,
@@ -242,9 +327,8 @@ impl GrassApp {
             export_panel: None,
             save_as_panel: None,
             conflict_prompt: None,
-            quit_confirmed: false,
+            inbox_taken: Vec::new(),
             last_inbox_check: 0.0,
-            last_lock_beat: 0.0,
             started: std::time::Instant::now(),
         };
         if !open.is_empty() {
@@ -353,18 +437,136 @@ impl GrassApp {
         self.last_change = ctx.input(|i| i.time);
     }
 
+    /// Save the library. When it fails, the changes stay marked as unsaved: a banner says so
+    /// and saving is tried again until it works.
     fn save_now(&mut self) {
         if !self.persist {
             self.dirty = false;
             return;
         }
-        if let Err(e) = self.lib.save() {
-            self.toast = Some((
-                crate::i18n::trf("Échec de l'enregistrement : {e}", &[("e", &e as &dyn std::fmt::Display)]),
-                0.0,
-            ));
+        match self.lib.save() {
+            Ok(()) => {
+                self.dirty = false;
+                self.save_error = None;
+            }
+            Err(e) => {
+                self.dirty = true;
+                self.save_error = Some(crate::safefs::reason(&e));
+            }
         }
+    }
+
+    /// Save a moment after the last change, and every few seconds after a failure.
+    fn autosave(&mut self, ctx: &egui::Context) {
+        if !self.dirty {
+            return;
+        }
+        let now_t = ctx.input(|i| i.time);
+        let wait = if self.save_error.is_some() {
+            5.0 - (now_t - self.last_save_try)
+        } else {
+            1.0 - (now_t - self.last_change)
+        };
+        if wait <= 0.0 {
+            self.last_save_try = now_t;
+            self.save_now();
+        }
+        if self.dirty {
+            let next = if self.save_error.is_some() { 5.0 } else { wait.max(0.0) + 0.05 };
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(next));
+        }
+    }
+
+    /// Notes may be changed in this window (not in a second window, nor when the library
+    /// could not be read).
+    fn can_edit(&self) -> bool {
+        self.persist || self.screenshot.is_some()
+    }
+
+    /// Notes are on screen, and nothing covers them.
+    fn notes_shown(&self) -> bool {
+        !self.show_settings && self.active_file.is_none() && self.unreadable.is_none()
+    }
+
+    /// A question, a chooser, a sketch or a crop is open over the window.
+    fn modal_open(&self) -> bool {
+        self.sketcher.is_some()
+            || self.image_editor.is_some()
+            || self.picker.busy()
+            || self.rename_tag.is_some()
+            || self.confirm.is_some()
+            || self.pending_open.is_some()
+            || self.conflict_prompt.is_some()
+    }
+
+    /// Put another library on screen (read again from the disk).
+    fn show_library(&mut self, lib: Library) {
+        self.lib = lib;
+        self.lib.refresh_index();
+        self.thumbs = attach::Thumbs::default();
+        self.layout_cache = None;
         self.dirty = false;
+        if !self.selected.is_some_and(|id| self.lib.get(id).is_some()) {
+            self.selected = self.lib.visible(&self.filter, &self.query).first().copied();
+            self.cursor = None;
+        }
+    }
+
+    /// Read the library again after it could not be read.
+    fn retry_load(&mut self, ctx: &egui::Context) {
+        self.lib_seen = library_time();
+        match Library::load() {
+            Loaded::Ready(l) => {
+                self.unreadable = None;
+                self.persist = self.lock.is_some();
+                self.show_library(*l);
+            }
+            Loaded::Missing => {
+                self.unreadable = None;
+                self.persist = self.lock.is_some();
+                self.show_library(Library::sample());
+                self.dirty = self.persist;
+            }
+            Loaded::Unreadable(e) => self.unreadable = Some(e),
+        }
+        ctx.request_repaint();
+    }
+
+    /// A second window follows what the first one saves, and takes over once it is closed.
+    fn follow_library(&mut self, ctx: &egui::Context) {
+        if !self.other_instance {
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(1500));
+        let t = ctx.input(|i| i.time);
+        if t - self.last_follow < 1.4 {
+            return;
+        }
+        self.last_follow = t;
+        if let Some(lock) = instance_lock::take() {
+            self.lock = Some(lock);
+            self.other_instance = false;
+            self.retry_load(ctx);
+            if self.persist {
+                self.notify(ctx, crate::i18n::tr("L'autre fenêtre est fermée : vous pouvez modifier vos notes ici."));
+            }
+        } else if library_time() != self.lib_seen {
+            self.retry_load(ctx);
+        }
+    }
+
+    /// A note made here and left without a word is dropped once another one is shown.
+    fn drop_untouched_note(&mut self) {
+        let Some((id, first)) = &self.fresh_note else { return };
+        let id = *id;
+        let untouched = self.lib.get(id).is_some_and(|n| n.text == *first && n.attachments.is_empty() && !n.pinned);
+        if !untouched {
+            self.fresh_note = None;
+        } else if self.selected != Some(id) {
+            self.fresh_note = None;
+            self.lib.erase(|n| n.id == id);
+            self.dirty = true;
+        }
     }
 
     fn notify(&mut self, ctx: &egui::Context, msg: impl Into<String>) {
@@ -375,8 +577,12 @@ impl GrassApp {
         if self.applied_theme == Some(self.lib.settings.theme) {
             return;
         }
-        self.applied_theme = Some(self.lib.settings.theme);
         let t = self.theme();
+        // the last theme of the other kind, for the light / dark button
+        if let Some(old) = self.applied_theme.filter(|old| theme::get(*old).dark != t.dark) {
+            self.lib.settings.other_theme = Some(old);
+        }
+        self.applied_theme = Some(self.lib.settings.theme);
         let mut v = if t.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
         v.panel_fill = t.editor_bg;
         v.window_fill = t.editor_bg;
@@ -424,17 +630,43 @@ impl GrassApp {
 
     // ------------------------------------------------------------------ actions
 
+    /// Whether an action changes the notes (refused in a window that only reads them).
+    fn changes_notes(&self, a: &Action) -> bool {
+        match a {
+            Action::Select(_)
+            | Action::Export(..)
+            | Action::CopyText(_)
+            | Action::SetFilter(_)
+            | Action::ToggleTagExpanded(_)
+            | Action::OpenAttachment(..) => false,
+            Action::PickFiles(p) => *p != Purpose::OpenFile,
+            Action::OpenTitle(t) => self.lib.find_by_title(t).is_none(),
+            Action::Ask(c) => *c != Confirm::StartOver,
+            _ => true,
+        }
+    }
+
     fn run_actions(&mut self, ctx: &egui::Context) {
         let actions = std::mem::take(&mut self.actions);
         for a in actions {
+            if !self.can_edit() && self.changes_notes(&a) {
+                let why = if self.unreadable.is_some() {
+                    crate::i18n::tr("Vos notes n'ont pas pu être lues : rien ne peut être modifié pour l'instant.")
+                } else {
+                    crate::i18n::tr("Vos notes se modifient dans l'autre fenêtre.")
+                };
+                self.notify(ctx, why);
+                continue;
+            }
             match a {
+                Action::Ask(c) => self.confirm = Some(c),
                 Action::Select(id) => {
                     self.selected = Some(id);
                     self.cursor = None;
                 }
                 Action::TogglePin(id) => {
                     if let Some(n) = self.lib.get_mut(id) {
-                        n.pinned = !n.pinned;
+                        n.set_state(|n| n.pinned = !n.pinned);
                         let msg = if n.pinned {
                             crate::i18n::tr("Note épinglée")
                         } else {
@@ -446,7 +678,7 @@ impl GrassApp {
                 }
                 Action::ToggleArchive(id) => {
                     if let Some(n) = self.lib.get_mut(id) {
-                        n.archived = !n.archived;
+                        n.set_state(|n| n.archived = !n.archived);
                         let msg = if n.archived {
                             crate::i18n::tr("Note archivée")
                         } else {
@@ -459,8 +691,10 @@ impl GrassApp {
                 }
                 Action::Trash(id) => {
                     if let Some(n) = self.lib.get_mut(id) {
-                        n.trashed = true;
-                        n.pinned = false;
+                        n.set_state(|n| {
+                            n.trashed = true;
+                            n.pinned = false;
+                        });
                     }
                     self.notify(ctx, crate::i18n::tr("Note déplacée dans la corbeille"));
                     self.reselect_if_hidden(id);
@@ -468,21 +702,21 @@ impl GrassApp {
                 }
                 Action::Restore(id) => {
                     if let Some(n) = self.lib.get_mut(id) {
-                        n.trashed = false;
+                        n.set_state(|n| n.trashed = false);
                     }
+                    self.lib.sync_erased.remove(&id);
                     self.notify(ctx, crate::i18n::tr("Note restaurée"));
                     self.reselect_if_hidden(id);
                     self.mark_dirty(ctx);
                 }
                 Action::DeleteForever(id) => {
-                    self.lib.notes.retain(|n| n.id != id);
+                    self.lib.erase(|n| n.id == id);
                     self.notify(ctx, crate::i18n::tr("Note supprimée définitivement"));
                     self.reselect_if_hidden(id);
                     self.mark_dirty(ctx);
                 }
                 Action::Duplicate(id) => {
-                    if let Some(text) = self.lib.get(id).map(|n| n.text.clone()) {
-                        let nid = self.lib.new_note(text);
+                    if let Some(nid) = self.lib.duplicate(id) {
                         self.selected = Some(nid);
                         if matches!(self.filter, Filter::Trash | Filter::Archive) {
                             self.filter = Filter::All;
@@ -530,8 +764,7 @@ impl GrassApp {
                     self.selected = Some(id);
                 }
                 Action::EmptyTrash => {
-                    let n = self.lib.count(&Filter::Trash);
-                    self.lib.notes.retain(|n| !n.trashed);
+                    let n = self.lib.erase(|n| n.trashed);
                     if self.filter == Filter::Trash {
                         self.selected = None;
                     }
@@ -559,13 +792,23 @@ impl GrassApp {
                     );
                     self.mark_dirty(ctx);
                 }
-                Action::PickFiles(purpose) => self.picker.start(ctx, purpose),
+                Action::PickFiles(purpose) => {
+                    self.attach_to = None;
+                    self.picker.start(ctx, purpose);
+                }
+                Action::AttachTo(id) => {
+                    self.attach_to = Some(id);
+                    self.picker.start(ctx, Purpose::Attach);
+                }
                 Action::RemoveAttachment(id, name) => {
                     if let Some(n) = self.lib.get_mut(id) {
                         n.attachments.retain(|a| a.name != name);
+                        n.text = model::replace_image_lines(&n.text, &name, None);
                         n.modified = now();
                     }
-                    let _ = std::fs::remove_file(model::Library::attachment_dir(id).join(&name));
+                    sync::remove_document(id, &name);
+                    self.thumbs.invalidate(id, &name);
+                    self.layout_cache = None;
                     self.notify(
                         ctx,
                         crate::i18n::trf("« {name} » retiré de la note", &[("name", &name as &dyn std::fmt::Display)]),
@@ -598,12 +841,16 @@ impl GrassApp {
                         let _ = crate::platform::reveal(&p);
                     }
                 }
-                Action::SyncNow => self.start_sync(ctx),
+                Action::SyncNow => {
+                    self.sync_asked = true;
+                    self.start_sync(ctx, sync::Mass::Ask);
+                }
                 Action::NewSketch(id) => self.open_sketch(id, None),
                 Action::EditSketch(id, name) => self.open_sketch(id, Some(name)),
                 Action::EditImage(id, name) => self.open_image_editor(ctx, id, name),
             }
         }
+        self.drop_untouched_note();
     }
 
     fn reselect_if_hidden(&mut self, id: u64) {
@@ -622,7 +869,8 @@ impl GrassApp {
         if let Filter::Tag(t) = &self.filter {
             text = format!("# \n\n#{t}");
         }
-        let id = self.lib.new_note(text);
+        let id = self.lib.new_note(text.clone());
+        self.fresh_note = Some((id, text));
         if matches!(self.filter, Filter::Trash | Filter::Archive | Filter::Untagged | Filter::Pinned | Filter::Todo) {
             self.filter = Filter::All;
         }
@@ -710,30 +958,38 @@ impl GrassApp {
 
     fn export_to_folder(&mut self, ctx: &egui::Context, ids: &[u64], format: Format, dir: PathBuf) {
         let mut count = 0;
-        let mut last_err = None;
+        let mut failed: Vec<String> = Vec::new();
+        let mut last_err = String::new();
         for id in ids {
             let Some(n) = self.lib.get(*id) else { continue };
             match export::export_note(n, format, &dir) {
                 Ok(_) => count += 1,
-                Err(e) => last_err = Some(e.to_string()),
+                Err(e) => {
+                    failed.push(format!("« {} »", n.title()));
+                    last_err = crate::safefs::reason(&e);
+                }
             }
         }
-        match last_err {
-            Some(e) if count == 0 => {
-                self.notify(ctx, crate::i18n::trf("Export impossible : {e}", &[("e", &e as &dyn std::fmt::Display)]))
-            }
-            _ => self.notify(
-                ctx,
-                crate::i18n::trf(
-                    "{count} note(s) exportée(s) en {0} dans {1}",
-                    &[
-                        ("0", &format.ext().to_uppercase() as &dyn std::fmt::Display),
-                        ("1", &dir.display() as &dyn std::fmt::Display),
-                        ("count", &count as &dyn std::fmt::Display),
-                    ],
-                ),
-            ),
+        if count == 0 && !failed.is_empty() {
+            self.notify(ctx, crate::i18n::trf("Export impossible : {e}", &[("e", &last_err)]));
+            return;
         }
+        let mut msg = crate::i18n::trf(
+            "{count} note(s) exportée(s) en {0} dans {1}",
+            &[("0", &format.ext().to_uppercase()), ("1", &dir.display()), ("count", &count)],
+        );
+        if !failed.is_empty() {
+            let more = failed.len().saturating_sub(3);
+            let mut names = failed[..failed.len() - more].join(", ");
+            if more > 0 {
+                names.push_str(&format!(" (+{more})"));
+            }
+            msg.push_str(&crate::i18n::trf(
+                ". {n} en échec : {names} ({e})",
+                &[("n", &failed.len()), ("names", &names), ("e", &last_err)],
+            ));
+        }
+        self.notify(ctx, msg);
     }
 
     /// Add files: Markdown/text become notes, images and PDFs are attached (and their text read).
@@ -742,6 +998,11 @@ impl GrassApp {
             self.open_files(ctx, files);
             return;
         }
+        if !self.can_edit() {
+            self.notify(ctx, crate::i18n::tr("Vos notes se modifient dans l'autre fenêtre."));
+            return;
+        }
+        let mut errors = Vec::new();
         let mut notes_made = 0;
         let mut attached = 0;
         let mut last = None;
@@ -753,15 +1014,20 @@ impl GrassApp {
                 .map(|e| matches!(e.to_lowercase().as_str(), "md" | "txt" | "markdown" | "text"))
                 .unwrap_or(false);
             if ok {
-                if let Ok(t) = std::fs::read_to_string(&p) {
-                    last = Some(self.lib.new_note(t));
-                    notes_made += 1;
+                match files::read_text(&p) {
+                    Ok(t) => {
+                        last = Some(self.lib.new_note(t.replace("\r\n", "\n")));
+                        notes_made += 1;
+                    }
+                    Err(e) => errors.push(e),
                 }
             }
         }
         if !docs.is_empty() {
-            // scanning makes a new note; attaching uses the open note (or a new one)
-            let target = match (purpose, self.selected.and_then(|id| self.lib.get(id)).filter(|n| !n.trashed)) {
+            // scanning makes a new note; attaching uses the note it was asked for, or the
+            // open one (or a new one)
+            let asked = self.attach_to.take().or(self.selected);
+            let target = match (purpose, asked.and_then(|id| self.lib.get(id)).filter(|n| !n.trashed)) {
                 (Purpose::Attach, Some(n)) => n.id,
                 _ => {
                     let date = chrono::Local::now().format("%d/%m/%Y %H:%M");
@@ -784,13 +1050,10 @@ impl GrassApp {
                         }
                         attached += 1;
                     }
-                    Err(e) => self.notify(
-                        ctx,
-                        crate::i18n::trf(
-                            "Impossible de joindre {0} : {e}",
-                            &[("0", &p.display() as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)],
-                        ),
-                    ),
+                    Err(e) => errors.push(crate::i18n::trf(
+                        "Impossible de joindre {0} : {e}",
+                        &[("0", &p.display() as &dyn std::fmt::Display), ("e", &e as &dyn std::fmt::Display)],
+                    )),
                 }
             }
             last = Some(target);
@@ -815,12 +1078,18 @@ impl GrassApp {
             };
             if attached > 0 {
                 if tools.ocr || tools.pdf {
-                    msg.push_str(" — lecture du texte en cours");
+                    msg.push_str(crate::i18n::tr(" — lecture du texte en cours"));
                 } else {
                     msg.push_str(crate::i18n::tr(" — installez tesseract et pdftotext pour chercher dans leur texte"));
                 }
             }
+            for e in &errors {
+                msg.push('\n');
+                msg.push_str(e);
+            }
             self.notify(ctx, msg);
+        } else if !errors.is_empty() {
+            self.notify(ctx, errors.join("\n"));
         } else {
             self.notify(ctx, crate::i18n::tr("Formats acceptés : .md, .txt, images ou PDF"));
         }
@@ -854,23 +1123,52 @@ impl GrassApp {
         }
     }
 
-    fn start_sync(&mut self, ctx: &egui::Context) {
-        if self.sync_job.is_some() {
+    fn start_sync(&mut self, ctx: &egui::Context, mass: sync::Mass) {
+        if self.sync_job.is_some() || !self.persist {
             return;
         }
         if self.lib.settings.sync.repo_url.trim().is_empty() {
             self.sync_status = Some((false, crate::i18n::tr("Indiquez d'abord l'adresse du dépôt GitHub.").into()));
             return;
         }
-        self.save_now();
+        if self.dirty {
+            self.save_now();
+        }
         self.sync_status = Some((true, crate::i18n::tr("Synchronisation en cours…").into()));
-        self.sync_job = Some(sync::start(
-            self.lib.settings.sync.clone(),
-            self.lib.notes.clone(),
-            self.lib.synced_ids.clone(),
-            ctx.clone(),
-        ));
+        self.sync_job = Some(sync::start(sync::Input::of(&self.lib, mass), ctx.clone()));
         self.last_auto_sync = ctx.input(|i| i.time);
+    }
+
+    /// A sync has ended: show its result and bring its changes in.
+    fn end_sync(&mut self, ctx: &egui::Context, out: sync::Outcome) {
+        let asked = std::mem::take(&mut self.sync_asked);
+        if let Some(t) = out.token {
+            self.lib.settings.sync.token = t;
+        }
+        let mut changes = 0;
+        if let Some(m) = out.merge {
+            changes = sync::apply(&mut self.lib, m);
+            self.lib.refresh_index();
+            // pictures may have changed on the other computer
+            self.thumbs = attach::Thumbs::default();
+            self.layout_cache = None;
+            if self.selected.is_some_and(|id| self.lib.get(id).is_none()) {
+                self.selected = self.lib.visible(&self.filter, &self.query).first().copied();
+            }
+            self.mark_dirty(ctx);
+            // what was exchanged is remembered with the notes: saved together, at once
+            self.save_now();
+        }
+        let was_ok = !matches!(self.sync_status_before, Some(false));
+        self.sync_status_before = Some(out.ok);
+        // an automatic sync only speaks up when something changed or starts to fail
+        if asked || changes > 0 || (!out.ok && was_ok) {
+            self.notify(ctx, out.message.clone());
+        }
+        self.sync_status = Some((out.ok, out.message));
+        if let Some(n) = out.ask {
+            self.confirm = Some(Confirm::SyncErase(n));
+        }
     }
 
     /// Store or forget the sync token in the system keyring, in the background.
@@ -921,28 +1219,15 @@ impl GrassApp {
         if let Some(job) = &self.sync_job {
             if let Some(out) = job.poll() {
                 self.sync_job = None;
-                if let Some(t) = out.token.clone() {
-                    self.lib.settings.sync.token = t;
-                }
-                if let Some(m) = out.merge {
-                    sync::apply(&mut self.lib, m);
-                    // pictures may have changed on the other computer
-                    self.thumbs = attach::Thumbs::default();
-                    self.layout_cache = None;
-                    if let Some(id) = self.selected {
-                        if self.lib.get(id).is_none() {
-                            self.selected = self.lib.visible(&self.filter, &self.query).first().copied();
-                        }
-                    }
-                    self.mark_dirty(ctx);
-                }
-                self.notify(ctx, out.message.clone());
-                self.sync_status = Some((out.ok, out.message));
+                self.end_sync(ctx, out);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(300));
             }
         }
         if self.persist {
+            if self.frame_no == 3 {
+                self.reader.read_again(&mut self.lib);
+            }
             self.reader.queue_unread(&self.lib, ctx);
         }
         if self.reader.poll(&mut self.lib) {
@@ -952,11 +1237,12 @@ impl GrassApp {
         let s = &self.lib.settings.sync;
         if self.persist && s.auto && !s.repo_url.trim().is_empty() && self.sync_job.is_none() {
             let t = ctx.input(|i| i.time);
-            let due = if self.last_auto_sync.is_infinite() { t > 2.0 } else { t - self.last_auto_sync > 600.0 };
-            if due {
-                self.start_sync(ctx);
+            let due = if self.last_auto_sync.is_infinite() { 2.0 } else { self.last_auto_sync + 600.0 };
+            // (never while a question waits: its answer may be about the last sync)
+            if t >= due && self.confirm.is_none() {
+                self.start_sync(ctx, sync::Mass::Ask);
             }
-            ctx.request_repaint_after(std::time::Duration::from_secs(30));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((due - t).clamp(0.2, 30.0)));
         }
     }
 
@@ -980,61 +1266,59 @@ impl GrassApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         // Shift+Insert, Ctrl+Insert and Shift+Delete: the clipboard keys GTK and Qt honour (and the Emoji panel sends)
         textedit::legacy_clipboard_keys(ctx);
+        // while a question, a sketch or a chooser is open, keys belong to it
+        if self.modal_open() || self.unreadable.is_some() {
+            return;
+        }
         let cmd = Modifiers::COMMAND;
         let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
-        let mut new = false;
-        let mut search = false;
-        let mut focus = false;
-        let mut info = false;
-        let mut pin = false;
-        let mut trash = false;
-        let mut settings = false;
-        let mut export = false;
         let typing = ctx.memory(|m| m.focused().is_some());
-        ctx.input_mut(|i| {
-            new = i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::N));
-            focus = i.consume_shortcut(&KeyboardShortcut::new(cmd_shift, Key::F))
-                || i.consume_shortcut(&KeyboardShortcut::new(Modifiers::NONE, Key::F11));
-            search = i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::F));
-            info = i.consume_shortcut(&KeyboardShortcut::new(cmd_shift, Key::I));
-            pin = i.consume_shortcut(&KeyboardShortcut::new(cmd_shift, Key::P));
-            // Ctrl+Delete deletes a word while typing, so it only trashes the note when no text field is focused.
-            trash = !typing && i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Delete));
-            settings = i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::Comma));
-            if i.consume_shortcut(&KeyboardShortcut::new(cmd, Key::O)) {
-                self.actions.push(Action::PickFiles(Purpose::OpenFile));
-            }
-            export = i.consume_shortcut(&KeyboardShortcut::new(cmd_shift, Key::E));
-        });
-        if focus {
+        let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)));
+        // these work from any screen (a shortcut with more modifiers is tried first: egui
+        // accepts extra ones)
+        let shown = self.notes_shown();
+        let focus = pressed(cmd_shift, Key::F) || pressed(Modifiers::NONE, Key::F11);
+        if focus && shown {
             self.focus_mode = !self.focus_mode;
         }
-        if new {
+        if pressed(cmd, Key::Comma) {
+            self.show_settings = !self.show_settings;
+        }
+        if pressed(cmd, Key::O) {
+            self.actions.push(Action::PickFiles(Purpose::OpenFile));
+        }
+        if pressed(cmd, Key::N) {
+            self.show_notes();
             self.actions.push(Action::NewNote);
         }
-        if search {
+        if pressed(cmd, Key::F) {
+            self.show_notes();
             self.focus_search = true;
             self.focus_mode = false;
         }
-        if info {
+        // the others are about the note on screen: never about one hidden behind the
+        // settings or a file
+        if !shown {
+            return;
+        }
+        if pressed(cmd_shift, Key::I) {
             self.show_info = !self.show_info;
         }
-        if settings {
-            self.show_settings = !self.show_settings;
-        }
         if let Some(id) = self.selected {
-            if pin {
+            if pressed(cmd_shift, Key::P) {
                 self.actions.push(Action::TogglePin(id));
             }
-            if trash {
+            // Ctrl+Delete deletes a word while typing, so it only trashes the note when no text field is focused.
+            let live = self.lib.get(id).is_some_and(|n| !n.trashed);
+            if !typing && live && pressed(cmd, Key::Delete) {
                 self.actions.push(Action::Trash(id));
             }
-            if export {
+            if pressed(cmd_shift, Key::E) {
                 self.actions.push(Action::Export(id, Format::Markdown));
             }
         }
         // Up / down in the note list when no text field has focus.
-        if ctx.memory(|m| m.focused().is_none()) {
+        if !typing {
             let (up, down) = ctx.input(|i| (i.key_pressed(Key::ArrowUp), i.key_pressed(Key::ArrowDown)));
             if up || down {
                 let vis = self.lib.visible(&self.filter, &self.query);
@@ -1049,6 +1333,12 @@ impl GrassApp {
                 }
             }
         }
+    }
+
+    /// Back to the notes from the settings or a file (files stay open).
+    fn show_notes(&mut self) {
+        self.show_settings = false;
+        self.active_file = None;
     }
 }
 
@@ -1071,6 +1361,7 @@ impl eframe::App for GrassApp {
         self.frame_no += 1;
         self.lib.refresh_index();
         crate::i18n::set(self.lib.settings.language.unwrap_or_else(crate::i18n::system));
+        self.follow_library(&ctx);
         self.apply_theme(&ctx);
         self.shortcuts(&ctx);
         self.import_dropped(&ctx);
@@ -1078,17 +1369,14 @@ impl eframe::App for GrassApp {
         self.poll_background(&ctx);
         self.tick_files(&ctx);
         self.poll_inbox(&ctx);
-        if self.persist {
-            let t_now = ctx.input(|i| i.time);
-            if t_now - self.last_lock_beat > 20.0 {
-                self.last_lock_beat = t_now;
-                instance_lock::take();
-            }
-            ctx.request_repaint_after(std::time::Duration::from_secs(20));
-        }
         let t = self.theme();
 
-        if self.show_settings {
+        self.banners(ui);
+        if self.unreadable.is_some() && self.active_file.is_none() {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(t.editor_bg))
+                .show(ui, |ui| self.unreadable_screen(ui));
+        } else if self.show_settings {
             // Settings take the whole window, so it's always clear where you are.
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(t.editor_bg))
@@ -1097,29 +1385,24 @@ impl eframe::App for GrassApp {
             // a Markdown file opened on its own takes the whole window
             egui::CentralPanel::default().frame(egui::Frame::new().fill(t.editor_bg)).show(ui, |ui| self.file_view(ui));
         } else {
-            if self.other_instance {
-                egui::Panel::top("readonly-banner")
-                    .frame(egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.6)).inner_margin(Margin::symmetric(16, 6)))
-                    .show(ui, |ui| {
-                        ui.label(egui::RichText::new(crate::i18n::tr("Grassfield Notes est déjà ouvert dans une autre fenêtre : celle-ci affiche vos notes sans les modifier.")).color(t.text).size(12.5));
-                    });
-            }
             // On narrow windows the tag sidebar steps aside so the editor keeps room to write.
             let narrow = ctx.content_rect().width() < 900.0;
             if !self.focus_mode && !narrow {
-                egui::Panel::left("sidebar")
+                let shown = egui::Panel::left("sidebar")
                     .frame(egui::Frame::new().fill(t.sidebar_bg).inner_margin(Margin::symmetric(8, 0)))
                     .default_size(self.lib.settings.sidebar_width)
                     .size_range(180.0..=340.0)
                     .show_separator_line(false)
                     .show(ui, |ui| self.sidebar(ui));
+                self.keep_width(&ctx, shown.response.rect.width(), |s| &mut s.sidebar_width);
             }
             if !self.focus_mode {
-                egui::Panel::left("notes")
+                let shown = egui::Panel::left("notes")
                     .frame(egui::Frame::new().fill(t.list_bg))
-                    .default_size(320.0)
+                    .default_size(self.lib.settings.list_width)
                     .size_range(240.0..=520.0)
                     .show(ui, |ui| self.note_list(ui));
+                self.keep_width(&ctx, shown.response.rect.width(), |s| &mut s.list_width);
             }
             if self.show_info {
                 egui::Panel::right("info")
@@ -1145,61 +1428,93 @@ impl eframe::App for GrassApp {
         self.toast(&ctx);
         self.run_actions(&ctx);
 
-        // autosave a moment after the last change
-        if self.dirty {
-            let now_t = ctx.input(|i| i.time);
-            if now_t - self.last_change > 1.0 {
-                self.save_now();
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_millis(1100));
-            }
-        }
+        self.autosave(&ctx);
         self.handle_screenshot(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // a new note left without a word is not kept
+        self.selected = None;
+        self.drop_untouched_note();
         if self.dirty {
             self.save_now();
         }
         self.save_files_on_exit();
-        if self.persist {
-            instance_lock::release();
-        }
+        self.lock = None;
     }
 }
 
-/// One window owns the library at a time; others only read it.
+/// When the library file was last written.
+fn library_time() -> Option<std::time::SystemTime> {
+    std::fs::metadata(Library::data_path()).and_then(|m| m.modified()).ok()
+}
+
+/// One window owns the library at a time; others only read it. The lock belongs to the
+/// system: it goes away with its window, however that one ends.
 mod instance_lock {
     use crate::model::Library;
+    use std::fs::{File, TryLockError};
+    use std::io::{Read, Seek, SeekFrom, Write};
     use std::time::{Duration, SystemTime};
 
-    fn path() -> std::path::PathBuf {
-        Library::data_dir().join("instance.lock")
+    /// Held as long as this value lives.
+    pub struct Lock {
+        _file: Option<File>,
     }
 
-    /// Another running window refreshed the lock within the last minute.
-    pub fn held_by_other() -> bool {
-        let p = path();
-        let Ok(meta) = std::fs::metadata(&p) else { return false };
-        let fresh = meta
-            .modified()
+    /// The lock, or None when another window has it.
+    pub fn take() -> Option<Lock> {
+        // where locks do not work (some network folders), or the folder cannot be written,
+        // the window works as if it were alone: saving tells what is wrong
+        let alone = Some(Lock { _file: None });
+        if std::fs::create_dir_all(Library::data_dir()).is_err() {
+            return alone;
+        }
+        let path = Library::data_dir().join("instance.lock");
+        let Ok(mut f) = File::options().read(true).write(true).create(true).truncate(false).open(path) else {
+            return alone;
+        };
+        match f.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return None,
+            Err(TryLockError::Error(_)) => return alone,
+        }
+        // version 1.0 only wrote its process number there, again and again: one that did
+        // so less than a minute ago is probably still open
+        let mut old = String::new();
+        let _ = f.read_to_string(&mut old);
+        let fresh = f
+            .metadata()
+            .and_then(|m| m.modified())
             .ok()
             .and_then(|m| SystemTime::now().duration_since(m).ok())
-            .map(|age| age < Duration::from_secs(60))
-            .unwrap_or(false);
-        let mine = std::fs::read_to_string(&p).map(|s| s.trim() == std::process::id().to_string()).unwrap_or(false);
-        fresh && !mine
+            .is_some_and(|age| age < Duration::from_secs(60));
+        if fresh && old.trim().parse::<u32>().is_ok() {
+            return None;
+        }
+        let _ = f.set_len(0);
+        let _ = f.seek(SeekFrom::Start(0));
+        let _ = writeln!(f, "locked by {}", std::process::id());
+        Some(Lock { _file: Some(f) })
     }
 
-    pub fn take() {
-        let _ = std::fs::create_dir_all(Library::data_dir());
-        let _ = std::fs::write(path(), std::process::id().to_string());
-    }
-
-    pub fn release() {
-        let mine = std::fs::read_to_string(path()).map(|s| s.trim() == std::process::id().to_string()).unwrap_or(false);
-        if mine {
-            let _ = std::fs::remove_file(path());
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn one_window_owns_the_library() {
+            let _guard = crate::tests::ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let dir = std::env::temp_dir().join(format!("gf-lock-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::env::set_var("GRASSFIELD_DATA", dir.join("library.json"));
+            let first = super::take().expect("nobody has it");
+            assert!(super::take().is_none(), "two windows own the library");
+            drop(first);
+            let again = super::take().expect("free again as soon as the first window is gone");
+            drop(again);
+            // version 1.0 is open: it wrote its number a moment ago
+            std::fs::write(dir.join("instance.lock"), "12345").unwrap();
+            assert!(super::take().is_none());
+            std::env::remove_var("GRASSFIELD_DATA");
         }
     }
 }
