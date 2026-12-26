@@ -1,5 +1,5 @@
-//! What the window shows when the library cannot be read (see `rescue`), and when a change
-//! cannot be saved: said plainly, with a way out, and nothing written over the notes.
+//! What the window shows when the library cannot be read (see `rescue`): said plainly, with
+//! a way out, and nothing written over the notes before the answer.
 
 use super::*;
 use crate::i18n::{tr, trf, trn};
@@ -22,9 +22,12 @@ fn day_label(day: &str) -> String {
 }
 
 impl GrassApp {
-    pub(super) fn damaged_screen(&mut self, ui: &mut egui::Ui) {
+    /// Shown instead of the notes when the library file cannot be read. (A second window only
+    /// tells: the first one asks.)
+    pub(super) fn unreadable_screen(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
-        let Some(d) = &self.damaged else { return };
+        let Some(d) = &self.unreadable else { return };
+        let owner = self.lock.is_some();
         let mut answer = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(t.editor_bg).inner_margin(Margin::symmetric(24, 0)))
@@ -74,7 +77,7 @@ impl GrassApp {
                             ui.add_space(16.0);
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
-                                if n > 0 && chrome::button(ui, &t, None, tr("Retrouver mes notes"), true).clicked() {
+                                if owner && n > 0 && chrome::button(ui, &t, None, tr("Retrouver mes notes"), true).clicked() {
                                     answer = Some(Answer::Restore);
                                 }
                                 if chrome::button(ui, &t, None, tr("Réessayer"), false).clicked() {
@@ -83,18 +86,22 @@ impl GrassApp {
                                 if chrome::button(ui, &t, None, tr("Ouvrir le dossier"), false).clicked() {
                                     answer = Some(Answer::Folder);
                                 }
-                                if chrome::button(ui, &t, None, tr("Commencer un carnet neuf"), false).clicked() {
+                                if owner && chrome::button(ui, &t, None, tr("Commencer un carnet neuf"), false).clicked() {
                                     answer = Some(Answer::Fresh);
                                 }
                             });
                             ui.add_space(16.0);
-                            let kept = if d.present {
+                            let kept = if !owner {
+                                tr("Répondez dans l’autre fenêtre : c’est elle qui garde vos notes.")
+                            } else if d.present {
                                 tr("Quel que soit votre choix, le fichier illisible reste dans le dossier, sous un autre nom.")
                             } else {
                                 tr("Quel que soit votre choix, la dernière copie de vos notes reste dans le dossier.")
                             };
                             ui.label(egui::RichText::new(kept).size(12.5).color(t.muted));
                             ui.add_space(4.0);
+                            let path = Library::data_path().display().to_string();
+                            ui.label(egui::RichText::new(path).size(11.5).color(t.muted));
                             ui.label(egui::RichText::new(trf("Détail : {e}", &[("e", &d.why)])).size(11.5).color(t.muted));
                             ui.add_space(24.0);
                         });
@@ -107,29 +114,28 @@ impl GrassApp {
             Some(Answer::Folder) => {
                 let _ = crate::platform::reveal(&Library::data_path());
             }
-            Some(Answer::Again) => match rescue::open() {
-                rescue::Start::Library(lib) => self.take_library(&ctx, *lib),
-                rescue::Start::Empty => self.take_library(&ctx, Library::sample()),
-                rescue::Start::Damaged(d) => {
-                    self.damaged = Some(d);
+            Some(Answer::Again) => {
+                self.retry_load(&ctx);
+                if self.unreadable.is_some() {
                     self.notify(&ctx, tr("Vos notes ne peuvent toujours pas être lues."));
                 }
-            },
-            Some(answer) => self.leave_damaged(&ctx, matches!(answer, Answer::Restore)),
+            }
+            Some(answer) => self.leave_unreadable(&ctx, matches!(answer, Answer::Restore)),
         }
     }
 
     /// Go on, with the notes found or with a new notebook. The unreadable file is put aside
     /// first: when even that fails, nothing is written and the question stays.
-    fn leave_damaged(&mut self, ctx: &egui::Context, restore: bool) {
-        let Some(mut d) = self.damaged.take() else { return };
+    fn leave_unreadable(&mut self, ctx: &egui::Context, restore: bool) {
+        let Some(mut d) = self.unreadable.take() else { return };
         let mut aside = None;
         if d.present {
-            match rescue::set_aside() {
+            match Library::set_unreadable_aside() {
                 Ok(p) => aside = Some(p),
                 Err(e) => {
+                    let e = crate::safefs::reason(&e);
                     self.notify(ctx, trf("Le fichier illisible n’a pas pu être mis de côté : {e}", &[("e", &e)]));
-                    self.damaged = Some(d);
+                    self.unreadable = Some(d);
                     return;
                 }
             }
@@ -141,7 +147,8 @@ impl GrassApp {
                 aside.get_or_insert(p);
             }
         }
-        self.take_library(ctx, found.unwrap_or_else(Library::sample));
+        self.persist = self.lock.is_some();
+        self.show_library(found.unwrap_or_else(Library::sample));
         self.save_now();
         let name = aside.and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
         let said = match (restored, name.is_empty()) {
@@ -153,85 +160,5 @@ impl GrassApp {
             (false, false) => trf("Vos anciennes notes restent dans le fichier {name}.", &[("name", &name)]),
         };
         self.notify(ctx, said);
-    }
-
-    /// This library is the one of the window from now on, and is saved.
-    fn take_library(&mut self, ctx: &egui::Context, lib: Library) {
-        self.damaged = None;
-        self.persist = true;
-        self.lib = lib;
-        self.filter = Filter::All;
-        self.query.clear();
-        self.selected = self.lib.visible(&Filter::All, "").first().copied();
-        self.layout_cache = None;
-        self.line_cache = Default::default();
-        self.thumbs = attach::Thumbs::default();
-        ctx.request_repaint();
-    }
-
-    /// The line that stays over the notes while a change could not be saved.
-    pub(super) fn unsaved_banner(&mut self, ui: &mut egui::Ui) {
-        let Some(e) = self.save_error.clone() else { return };
-        let t = self.theme();
-        let mut again = false;
-        egui::Panel::top("unsaved-banner")
-            .frame(egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.6)).inner_margin(Margin::symmetric(16, 6)))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        again = chrome::button(ui, &t, None, tr("Réessayer"), false).clicked();
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let said = trf("Vos dernières modifications ne sont pas enregistrées : {e}", &[("e", &e)]);
-                            ui.add(egui::Label::new(egui::RichText::new(said).color(t.text).size(12.5)).wrap());
-                        });
-                    });
-                });
-            });
-        if again {
-            self.save_now();
-        }
-    }
-
-    /// The window is asked to close while the last changes are not on the disk.
-    pub(super) fn unsaved_window(&mut self, ctx: &egui::Context) {
-        if !self.quit_unsaved {
-            return;
-        }
-        let t = self.theme();
-        let (mut again, mut leave, mut stay) = (false, false, false);
-        egui::Modal::new(Id::unique("quit-unsaved")).show(ctx, |ui| {
-            ui.set_max_width(WIDTH);
-            let bold = FontId::new(16.0, FontFamily::Name("bold".into()));
-            ui.label(
-                egui::RichText::new(tr("Vos dernières modifications n’ont pas pu être enregistrées"))
-                    .font(bold)
-                    .color(t.text),
-            );
-            ui.add_space(4.0);
-            let why = self.save_error.clone().unwrap_or_default();
-            ui.label(
-                egui::RichText::new(trf("Le disque est peut-être plein, ou protégé. Détail : {e}", &[("e", &why)]))
-                    .color(t.muted),
-            );
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                again = chrome::button(ui, &t, None, tr("Réessayer"), true).clicked();
-                stay = chrome::button(ui, &t, None, tr("Annuler"), false).clicked();
-                leave = chrome::button(ui, &t, None, tr("Fermer sans enregistrer"), false).clicked();
-            });
-        });
-        if again {
-            self.save_now();
-            if !self.dirty {
-                self.quit_unsaved = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        } else if leave {
-            self.quit_unsaved = false;
-            self.quit_confirmed = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else if stay {
-            self.quit_unsaved = false;
-        }
     }
 }

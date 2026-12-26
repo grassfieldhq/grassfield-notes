@@ -3,7 +3,6 @@
 pub const ROWS: &[[&str; 6]] = &[
     // messages
     ["Ce printemps, essayer une prairie fleurie", "This spring, try a wildflower meadow", "Esta primavera, probar un prado florido", "Diesen Frühling eine Blumenwiese ausprobieren", "Questa primavera, provare un prato fiorito", "Nesta primavera, experimentar um prado florido"],
-    ["Échec de l’enregistrement : {e}", "Saving failed: {e}", "Error al guardar: {e}", "Speichern fehlgeschlagen: {e}", "Salvataggio non riuscito: {e}", "Falha ao guardar: {e}"],
     ["Note épinglée", "Note pinned", "Nota fijada", "Notiz angeheftet", "Nota fissata", "Nota fixada"],
     ["Note désépinglée", "Note unpinned", "Nota desfijada", "Notiz gelöst", "Nota sbloccata", "Nota desafixada"],
     ["Note archivée", "Note archived", "Nota archivada", "Notiz archiviert", "Nota archiviata", "Nota arquivada"],
@@ -49,12 +48,6 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Largeur de ligne", "Line width", "Ancho de línea", "Zeilenbreite", "Larghezza della riga", "Largura da linha"],
     ["Symboles Markdown", "Markdown symbols", "Símbolos Markdown", "Markdown-Zeichen", "Simboli Markdown", "Símbolos Markdown"],
     ["Atténuer les symboles (**, #, ~~…)", "Fade the symbols (**, #, ~~…)", "Atenuar los símbolos (**, #, ~~…)", "Zeichen abschwächen (**, #, ~~…)", "Attenua i simboli (**, #, ~~…)", "Atenuar os símbolos (**, #, ~~…)"],
-    ["Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l’emporte.",
-     "Your notes are copied to a GitHub repository as Markdown files (one file per note, attached documents included). On another computer, enter the same repository to get your notes back. If a note changes on both sides, the most recent one wins.",
-     "Tus notas se copian en un repositorio de GitHub como archivos Markdown (un archivo por nota, documentos adjuntos incluidos). En otro ordenador, indica el mismo repositorio para recuperar tus notas. Si una nota cambia en ambos lados, gana la más reciente.",
-     "Deine Notizen werden als Markdown-Dateien in ein GitHub-Repository kopiert (eine Datei pro Notiz, angehängte Dokumente inklusive). Gib auf einem anderen Computer dasselbe Repository an, um deine Notizen wiederzufinden. Ändert sich eine Notiz auf beiden Seiten, gewinnt die neueste.",
-     "Le tue note vengono copiate in un repository GitHub come file Markdown (un file per nota, documenti allegati inclusi). Su un altro computer, indica lo stesso repository per ritrovare le tue note. Se una nota cambia da entrambe le parti, vince la più recente.",
-     "As suas notas são copiadas para um repositório GitHub como ficheiros Markdown (um ficheiro por nota, documentos anexados incluídos). Noutro computador, indique o mesmo repositório para recuperar as suas notas. Se uma nota mudar dos dois lados, a mais recente prevalece."],
     ["Dépôt", "Repository", "Repositorio", "Repository", "Repository", "Repositório"],
     ["Créez d’abord un dépôt vide et privé sur github.com.", "First create an empty, private repository on github.com.", "Crea primero un repositorio vacío y privado en github.com.", "Erstelle zuerst ein leeres, privates Repository auf github.com.", "Crea prima un repository vuoto e privato su github.com.", "Crie primeiro um repositório vazio e privado em github.com."],
     ["Adresse du dépôt", "Repository address", "Dirección del repositorio", "Repository-Adresse", "Indirizzo del repository", "Endereço do repositório"],
@@ -104,7 +97,6 @@ pub const ROWS: &[[&str; 6]] = &[
     ["Ctrl+Maj+X / Ctrl+Maj+H", "Ctrl+Shift+X / Ctrl+Shift+H", "Ctrl+Mayús+X / Ctrl+Mayús+H", "Ctrl+Umschalt+X / Ctrl+Umschalt+H", "Ctrl+Maiusc+X / Ctrl+Maiusc+H", "Ctrl+Shift+X / Ctrl+Shift+H"],
     ["Ctrl+Entrée", "Ctrl+Enter", "Ctrl+Intro", "Ctrl+Eingabe", "Ctrl+Invio", "Ctrl+Enter"],
     ["Ctrl+clic", "Ctrl+click", "Ctrl+clic", "Ctrl+Klick", "Ctrl+clic", "Ctrl+clique"],
-    ["Ctrl+Maj+F", "Ctrl+Shift+F", "Ctrl+Mayús+F", "Ctrl+Umschalt+F", "Ctrl+Maiusc+F", "Ctrl+Shift+F"],
     ["Ctrl+Maj+I", "Ctrl+Shift+I", "Ctrl+Mayús+I", "Ctrl+Umschalt+I", "Ctrl+Maiusc+I", "Ctrl+Shift+I"],
     ["Ctrl+Maj+P", "Ctrl+Shift+P", "Ctrl+Mayús+P", "Ctrl+Umschalt+P", "Ctrl+Maiusc+P", "Ctrl+Shift+P"],
     ["Ctrl+Maj+E", "Ctrl+Shift+E", "Ctrl+Mayús+E", "Ctrl+Umschalt+E", "Ctrl+Maiusc+E", "Ctrl+Shift+E"],

@@ -9,6 +9,7 @@ mod filepicker;
 mod fonts;
 mod i18n;
 mod icons;
+mod inline;
 mod markdown;
 mod menubar;
 mod model;

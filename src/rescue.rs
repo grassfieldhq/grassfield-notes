@@ -2,27 +2,17 @@
 //!
 //! The rule: a library that is there and cannot be read is never written over. Nothing is
 //! saved before the person has answered (see `app/damaged.rs`); the unreadable file is then
-//! put aside under another name, never removed. A copy of the library is kept for each of
-//! the last days Grassfield Notes was used, so that there is something to go back to.
+//! put aside under another name (`Library::set_unreadable_aside`), never removed. A copy of
+//! the library is kept for each of the last days Grassfield Notes was used, so that there is
+//! something to go back to.
 
-use crate::model::{Library, Note};
+use crate::model::{Library, Note, MAX_LIBRARY};
 use crate::safefs;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 /// The days of use a copy is kept for.
 pub const DAYS_KEPT: usize = 3;
-/// Largest library read.
-const MAX_LIBRARY: u64 = 1 << 30;
-
-/// What reading the library gave.
-pub enum Start {
-    Library(Box<Library>),
-    /// Nothing was ever saved here.
-    Empty,
-    /// The library is there and cannot be read, or it is gone while its copies are there.
-    Damaged(Box<Damaged>),
-}
-
 /// A library that cannot be read, and what can be found again.
 pub struct Damaged {
     /// what the system or the reader said
@@ -63,8 +53,16 @@ fn copies() -> Vec<(String, PathBuf)> {
     all
 }
 
-/// Keep `json`, a library as it was just read or saved, as today's copy — once a day, the
-/// first time. A copy that cannot be made stops nothing.
+/// Keep `lib` as it was just read, as today's copy (written anew: a token an older version
+/// kept in its file stays out of it).
+pub fn keep_copy_of(lib: &Library) {
+    if let Ok(json) = serde_json::to_vec_pretty(lib) {
+        keep_copy(&json);
+    }
+}
+
+/// Keep `json`, a library as it was just saved, as today's copy — once a day, the first
+/// time. A copy that cannot be made stops nothing.
 pub fn keep_copy(json: &[u8]) {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let dir = copies_dir();
@@ -84,56 +82,40 @@ pub fn keep_copy(json: &[u8]) {
     }
 }
 
-/// Read the library of this computer.
-pub fn open() -> Start {
-    let path = Library::data_path();
-    let copy = || {
-        copies().into_iter().find_map(|(day, p)| {
-            let bytes = safefs::read_regular(&p, safefs::Links::Refuse, MAX_LIBRARY).ok()?;
-            serde_json::from_slice::<Library>(&bytes).ok().map(|l| (day, l))
-        })
-    };
-    let bytes = match safefs::read_regular(&path, safefs::Links::Follow, MAX_LIBRARY) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return match copy() {
-                None => Start::Empty,
-                Some((day, lib)) => Start::Damaged(Box::new(Damaged {
-                    why: e.to_string(),
-                    present: false,
-                    found: Some(lib),
-                    copy_of: Some(day),
-                })),
-            };
-        }
-        Err(e) => return Start::Damaged(Box::new(damaged(e.to_string(), None, copy()))),
-    };
-    match serde_json::from_slice::<Library>(&bytes) {
-        Ok(lib) => {
-            // (written anew: a token an older version kept in this file stays out of the copy)
-            if let Ok(json) = serde_json::to_vec_pretty(&lib) {
-                keep_copy(&json);
-            }
-            Start::Library(Box::new(lib))
-        }
-        Err(e) => Start::Damaged(Box::new(damaged(e.to_string(), Some(&bytes), copy()))),
-    }
+/// The latest copy that can be read, and its day.
+fn last_copy() -> Option<(String, Library)> {
+    copies().into_iter().find_map(|(day, p)| {
+        let bytes = safefs::read_regular(&p, safefs::Links::Refuse, MAX_LIBRARY).ok()?;
+        Library::parse(&bytes).ok().map(|l| (day, l))
+    })
 }
 
-/// The library for a window that only shows it: nothing is made, moved or kept.
-pub fn peek() -> Option<Library> {
-    let bytes = safefs::read_regular(&Library::data_path(), safefs::Links::Follow, MAX_LIBRARY).ok()?;
-    serde_json::from_slice(&bytes).ok()
+/// There is no library where it should be: said only when copies of one are there (else
+/// nothing was ever saved on this computer).
+pub fn gone(e: &std::io::Error) -> Option<Damaged> {
+    let (day, lib) = last_copy()?;
+    Some(Damaged { why: safefs::reason(e), present: false, found: Some(lib), copy_of: Some(day) })
 }
 
-fn damaged(why: String, bytes: Option<&[u8]>, copy: Option<(String, Library)>) -> Damaged {
+/// The library is there and cannot be read (`bytes`: what is in the file, when even that
+/// could be had).
+pub fn damaged(why: String, bytes: Option<&[u8]>) -> Damaged {
     let in_file = bytes.and_then(readable);
-    let (copy_of, copy) = copy.map_or((None, None), |(day, lib)| (Some(day), Some(lib)));
+    let (copy_of, copy) = last_copy().map_or((None, None), |(day, lib)| (Some(day), Some(lib)));
     let found = match (in_file, copy) {
         (Some(f), Some(c)) => Some(join(f, c)),
         (f, c) => f.or(c),
     };
-    Damaged { why, present: true, found: found.filter(|l| !l.notes.is_empty()), copy_of }
+    let found = found.filter(|l| !l.notes.is_empty()).map(|mut l| {
+        // a note that could not be found was not erased by the person: what a sync remembers
+        // of it goes, so that the repository gives it back instead of losing it too
+        let here: BTreeSet<u64> = l.notes.iter().map(|n| n.id).collect();
+        l.synced_ids.retain(|id| here.contains(id));
+        l.synced_base.retain(|id, _| here.contains(id));
+        l.sync_erased.retain(|id| here.contains(id));
+        l
+    });
+    Damaged { why, present: true, found, copy_of }
 }
 
 /// The notes of both, the one changed last when a note is in both. The settings are the
@@ -152,6 +134,9 @@ fn join(file: Library, copy: Library) -> Library {
         out.settings = copy.settings;
         out.expanded_tags = copy.expanded_tags;
         out.synced_ids = copy.synced_ids;
+        out.synced_with = copy.synced_with;
+        out.synced_base = copy.synced_base;
+        out.sync_erased = copy.sync_erased;
     }
     out.next_id = out.notes.iter().map(|n| n.id).max().unwrap_or(0).max(out.next_id).max(copy.next_id);
     out
@@ -162,7 +147,7 @@ fn join(file: Library, copy: Library) -> Library {
 /// settings: its `next_id` is 0.
 pub fn readable(bytes: &[u8]) -> Option<Library> {
     let text = String::from_utf8_lossy(bytes);
-    if let Ok(lib) = serde_json::from_str::<Library>(&text) {
+    if let Ok(lib) = Library::parse(text.as_bytes()) {
         return Some(lib);
     }
     let mut rest = &text[text.find("\"notes\"")? + 7..];
@@ -198,35 +183,13 @@ fn next_note(text: &str) -> Option<usize> {
     None
 }
 
-/// Put the unreadable library aside, under a name of its own in the same folder: it is
-/// never removed and nothing is written over it. Gives its new place.
-pub fn set_aside() -> std::io::Result<PathBuf> {
-    let path = Library::data_path();
-    let to = free_name(&path, "unreadable");
-    std::fs::rename(&path, &to)?;
-    Ok(to)
-}
-
 /// The person starts anew while a good copy is there: the copy gets a name that the daily
 /// ones never replace.
 pub fn hold_last_copy() -> Option<PathBuf> {
     let (_, last) = copies().into_iter().next()?;
-    let to = free_name(&Library::data_path(), "copy");
+    let to = crate::model::free_name("copy")?;
     std::fs::rename(last, &to).ok()?;
     Some(to)
-}
-
-/// `library.WHAT-2026-12-25-101500.json` beside `path`, not taken.
-fn free_name(path: &Path, what: &str) -> PathBuf {
-    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "library".into());
-    let when = chrono::Local::now().format("%Y-%m-%d-%H%M%S");
-    let mut to = path.with_file_name(format!("{stem}.{what}-{when}.json"));
-    let mut k = 2;
-    while std::fs::symlink_metadata(&to).is_ok() {
-        to = path.with_file_name(format!("{stem}.{what}-{when}-{k}.json"));
-        k += 1;
-    }
-    to
 }
 
 #[cfg(test)]
@@ -245,6 +208,7 @@ mod tests {
                 pinned: false,
                 archived: false,
                 trashed: false,
+                state_modified: 0,
                 attachments: vec![],
             });
         }

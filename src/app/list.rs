@@ -14,7 +14,7 @@ impl GrassApp {
             let full = self.lib.count(&Filter::Trash) > 0;
             let tip = crate::i18n::tr("Effacer pour de bon toutes les notes de la corbeille");
             if chrome::tool(ui, t, Tool::new(Symbol::Trash, tip).enabled(full)).clicked() {
-                self.confirm_empty_trash = true;
+                self.actions.push(Action::Ask(Confirm::EmptyTrash));
             }
         } else {
             let scan = crate::i18n::tr("Numériser un document (photo, scan ou PDF) dans une nouvelle note");
@@ -287,7 +287,7 @@ impl GrassApp {
                         // footer: todo progress and tags
                         let fy = rect.bottom() - 22.0;
                         let mut fx = left;
-                        let (done, total) = n.todo_counts();
+                        let (done, total) = self.lib.todos_of(n);
                         if total > 0 {
                             let col = if done == total { tagged } else { quiet };
                             let at = Rect::from_min_size(Pos2::new(fx - 1.0, fy), Vec2::splat(13.0));
@@ -344,7 +344,7 @@ impl GrassApp {
         use crate::i18n::tr;
         if trashed {
             item(ui, Symbol::Restore, tr("Restaurer"), Action::Restore(id));
-            item(ui, Symbol::CloseGlyph, tr("Effacer pour de bon"), Action::DeleteForever(id));
+            item(ui, Symbol::CloseGlyph, tr("Effacer pour de bon"), Action::Ask(Confirm::DeleteForever(id)));
             return;
         }
         if pinned {
@@ -354,7 +354,7 @@ impl GrassApp {
         }
         item(ui, Symbol::Copy, tr("Dupliquer"), Action::Duplicate(id));
         item(ui, Symbol::Document, tr("Copier le texte"), Action::CopyText(id));
-        item(ui, Symbol::Paperclip, tr("Joindre un document…"), Action::PickFiles(Purpose::Attach));
+        item(ui, Symbol::Paperclip, tr("Joindre un document…"), Action::AttachTo(id));
         item(ui, Symbol::Paintbrush, tr("Nouveau croquis dans la note"), Action::NewSketch(id));
         chrome::submenu(ui, t, Symbol::Export, tr("Exporter"), |ui| {
             for f in export::ALL {

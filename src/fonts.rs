@@ -30,6 +30,32 @@ pub const ITALIC: &[&str] = &[
     "ariali.ttf",
     "segoeuii.ttf",
 ];
+pub const BOLD_ITALIC: &[&str] = &[
+    "NotoSans-BoldItalic.ttf",
+    "LiberationSans-BoldItalic.ttf",
+    "DejaVuSans-BoldOblique.ttf",
+    "Arial Bold Italic.ttf",
+    "arialbi.ttf",
+    "segoeuiz.ttf",
+];
+/// Fonts for symbols and for scripts the usual ones do not have, on the three systems.
+const OTHER_SCRIPTS: &[&str] = &[
+    "DejaVuSans.ttf",
+    "NotoSansSymbols-Regular.ttf",
+    "NotoSansSymbols2-Regular.ttf",
+    "NotoSansMath-Regular.ttf",
+    "NotoSansCJK-Regular.ttc",
+    "NotoSansArabic-Regular.ttf",
+    "NotoSansHebrew-Regular.ttf",
+    "NotoSansDevanagari-Regular.ttf",
+    "NotoSansThai-Regular.ttf",
+    "Arial Unicode.ttf",
+    "Apple Symbols.ttf",
+    "seguisym.ttf",
+    "msyh.ttc",
+    "YuGothR.ttc",
+    "malgun.ttf",
+];
 pub const SERIF: &[&str] =
     &["NotoSerif-Regular.ttf", "LiberationSerif-Regular.ttf", "DejaVuSerif.ttf", "Georgia.ttf", "georgia.ttf"];
 pub const MONO: &[&str] = &[
@@ -50,6 +76,8 @@ fn font_dirs() -> Vec<PathBuf> {
         "/usr/share/fonts/truetype/fraunces",
         "/usr/lib/qt6/qml/Grassfield/Ui/fonts",
         "/usr/share/fonts/noto",
+        "/usr/share/fonts/noto-cjk",
+        "/usr/share/fonts/opentype/noto",
         "/usr/share/fonts/liberation",
         "/usr/share/fonts/TTF",
         "/usr/share/fonts/truetype/noto",
@@ -97,22 +125,52 @@ pub fn find_font(names: &[&str]) -> Option<Vec<u8>> {
     None
 }
 
-/// Regular and bold fonts for documents; falls back to the font bundled with the window toolkit.
-pub fn doc_fonts() -> &'static (Vec<u8>, Vec<u8>) {
-    static FONTS: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
-    FONTS.get_or_init(|| {
-        let fallback = || epaint_fallback().to_vec();
-        let regular = find_font(REGULAR).unwrap_or_else(fallback);
+/// Fonts for documents, by the numbers above, then those only used for the letters the first
+/// ones do not have.
+pub struct Face {
+    pub bytes: &'static [u8],
+    pub font: ab_glyph::FontRef<'static>,
+    /// a plain TrueType font, that a PDF can hold as it is
+    pub embed: bool,
+}
+
+pub const REGULAR_FACE: usize = 0;
+pub const BOLD_FACE: usize = 1;
+pub const ITALIC_FACE: usize = 2;
+pub const BOLD_ITALIC_FACE: usize = 3;
+pub const MONO_FACE: usize = 4;
+
+/// The fonts of the exports. Those bundled with the window toolkit stand in for the ones
+/// that are not installed, so every computer can export, emoji included.
+pub fn doc_faces() -> &'static [Face] {
+    static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+    FACES.get_or_init(|| {
+        let face = |bytes: Vec<u8>| -> Option<Face> {
+            // (kept for the life of the app, like the fonts of the window)
+            let bytes: &'static [u8] = Vec::leak(bytes);
+            let font = ab_glyph::FontRef::try_from_slice(bytes).ok()?;
+            Some(Face { bytes, font, embed: bytes.starts_with(&[0, 1, 0, 0]) || bytes.starts_with(b"true") })
+        };
+        let bundled = |name: &str| bundled(name).to_vec();
+        let regular = find_font(REGULAR).unwrap_or_else(|| bundled("Ubuntu-Light"));
         let bold = find_font(BOLD).unwrap_or_else(|| regular.clone());
-        (regular, bold)
+        let italic = find_font(ITALIC).unwrap_or_else(|| regular.clone());
+        let bold_italic = find_font(BOLD_ITALIC).unwrap_or_else(|| bold.clone());
+        let mono = find_font(MONO).unwrap_or_else(|| bundled("Hack"));
+        let mut faces: Vec<Face> = [regular, bold, italic, bold_italic, mono].into_iter().filter_map(face).collect();
+        if faces.len() == 5 {
+            let others = ["Ubuntu-Light", "NotoEmoji-Regular", "emoji-icon-font"].map(bundled);
+            let system = OTHER_SCRIPTS.iter().filter_map(|n| find_font(&[n]));
+            // (they are drawn letter by letter: few are used, and these files are large)
+            faces.extend(others.into_iter().chain(system).filter_map(face).map(|f| Face { embed: false, ..f }));
+        }
+        faces
     })
 }
 
-fn epaint_fallback() -> &'static [u8] {
-    // Ubuntu-Light ships inside egui's default fonts.
-    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
-    BYTES.get_or_init(|| {
-        let defs = eframe::egui::FontDefinitions::default();
-        defs.font_data.get("Ubuntu-Light").map(|d| (*d.font).as_ref().to_vec()).unwrap_or_default()
-    })
+/// A font that ships inside the window toolkit.
+fn bundled(name: &str) -> &'static [u8] {
+    static DEFS: OnceLock<eframe::egui::FontDefinitions> = OnceLock::new();
+    let defs = DEFS.get_or_init(eframe::egui::FontDefinitions::default);
+    defs.font_data.get(name).map(|d| (*d.font).as_ref()).unwrap_or_default()
 }

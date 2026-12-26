@@ -7,6 +7,8 @@
 //! | Loyer |     250 |
 //! ```
 
+use crate::inline::{Fences, LineKind};
+use crate::markdown::{plain, spans, Span};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,7 +135,7 @@ pub fn at(lines: &[&str], i: usize) -> Option<(Table, usize)> {
     }
     let mut rows = vec![head];
     for l in &lines[i + 2..] {
-        if l.trim().is_empty() || l.trim_start().starts_with("```") {
+        if l.trim().is_empty() || Fences::default().feed(l) == LineKind::Fence {
             break;
         }
         let Some(mut r) = row(l) else { break };
@@ -182,10 +184,9 @@ impl Table {
 
     /// Plain text: columns set apart by spaces, a line under the head.
     pub fn to_text(&self) -> String {
-        let plain = |s: &String| crate::export::strip_inline(&s.replace("\\|", "|"));
         let clean = Table {
             align: self.align.clone(),
-            rows: self.rows.iter().map(|r| r.iter().map(plain).collect()).collect(),
+            rows: self.rows.iter().map(|r| r.iter().map(|c| Self::words(c)).collect()).collect(),
         };
         let widths = clean.widths();
         let line = |row: &[String]| {
@@ -200,7 +201,12 @@ impl Table {
 
     /// The words of a cell, without its Markdown.
     pub fn words(cell: &str) -> String {
-        crate::export::strip_inline(&cell.replace("\\|", "|"))
+        plain(&cell.replace("\\|", "|"))
+    }
+
+    /// The words of a cell with their style.
+    pub fn spans(cell: &str) -> Vec<Span> {
+        spans(&cell.replace("\\|", "|"))
     }
 }
 

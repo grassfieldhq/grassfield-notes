@@ -7,7 +7,7 @@ impl GrassApp {
     pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui) {
         let t = self.theme();
         let ctx = ui.ctx().clone();
-        if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.picker.busy() {
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.picker.busy() && !self.modal_open() {
             self.show_settings = false;
         }
         // section list
@@ -311,7 +311,7 @@ impl GrassApp {
         let mut forget_token = false;
         ui.label(
             egui::RichText::new(
-                crate::i18n::tr("Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l’emporte."),
+                crate::i18n::tr("Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l’emporte et l’autre version est gardée dans une note à part. Une note effacée sur un ordinateur va dans la corbeille des autres."),
             )
             .size(13.0)
             .color(t.muted),
@@ -591,16 +591,20 @@ impl GrassApp {
         egui::Grid::new("shortcuts").num_columns(2).spacing([32.0, 10.0]).show(ui, |ui| {
             for (k, v) in [
                 ("Ctrl+N", crate::i18n::tr("Nouvelle note")),
+                (crate::i18n::tr("Ctrl+Suppr"), crate::i18n::tr("Mettre la note à la corbeille")),
                 ("Ctrl+F", crate::i18n::tr("Rechercher")),
                 ("Ctrl+B / Ctrl+I", crate::i18n::tr("Gras / italique")),
                 (crate::i18n::tr("Ctrl+Maj+X / Ctrl+Maj+H"), crate::i18n::tr("Barré / surligné")),
                 ("Ctrl+K", crate::i18n::tr("Lien vers une note")),
                 (crate::i18n::tr("Ctrl+Entrée"), crate::i18n::tr("Cocher / décocher la tâche")),
                 (crate::i18n::tr("Ctrl+clic"), crate::i18n::tr("Ouvrir un lien ou un tag")),
-                (crate::i18n::tr("Ctrl+Maj+F"), crate::i18n::tr("Mode concentration")),
+                (crate::i18n::tr("Ctrl+Maj+F ou F11"), crate::i18n::tr("Mode concentration")),
                 (crate::i18n::tr("Ctrl+Maj+I"), crate::i18n::tr("Infos sur la note")),
                 (crate::i18n::tr("Ctrl+Maj+P"), crate::i18n::tr("Épingler")),
                 (crate::i18n::tr("Ctrl+Maj+E"), crate::i18n::tr("Exporter en Markdown")),
+                ("Ctrl+O", crate::i18n::tr("Ouvrir un fichier Markdown")),
+                ("Ctrl+S", crate::i18n::tr("Enregistrer le fichier ouvert")),
+                ("Ctrl+W", crate::i18n::tr("Fermer le fichier ouvert")),
                 ("Ctrl+P", crate::i18n::tr("Imprimer (note ou fichier affiché)")),
                 ("Ctrl+,", crate::i18n::tr("Réglages")),
                 (crate::i18n::tr("Échap"), crate::i18n::tr("Fermer les réglages")),

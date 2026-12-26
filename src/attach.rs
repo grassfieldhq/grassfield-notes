@@ -25,6 +25,9 @@ pub const MAX_PICTURE_BYTES: u64 = 64 * 1024 * 1024;
 /// Largest width or height of a picture that is decoded or stored.
 pub const MAX_PICTURE_SIDE: u32 = 20_000;
 
+/// Most memory a decoded picture may take.
+const MAX_PICTURE_MEMORY: u64 = 512 * 1024 * 1024;
+
 /// What a file really is, from its first bytes (its name may say anything).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -129,10 +132,43 @@ pub fn decode_picture(bytes: &[u8]) -> Option<image::DynamicImage> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_PICTURE_SIDE);
     limits.max_image_height = Some(MAX_PICTURE_SIDE);
-    limits.max_alloc = Some(512 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_PICTURE_MEMORY);
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     reader.limits(limits);
-    reader.decode().ok()
+    use image::ImageDecoder;
+    let mut decoder = reader.into_decoder().ok()?;
+    if decoder.total_bytes() > MAX_PICTURE_MEMORY {
+        return None;
+    }
+    // phones store photos as the sensor sees them, with a note saying which side is up
+    let upright = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(upright);
+    Some(img)
+}
+
+/// A picture's width and height in pixels, and whether it is stored upright. Only its first
+/// bytes are read, not the picture itself.
+pub fn measure(bytes: &[u8]) -> Option<(u32, u32, bool)> {
+    use image::ImageDecoder;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    let upright = decoder.orientation().map(|o| o == image::metadata::Orientation::NoTransforms).unwrap_or(true);
+    (w > 0 && h > 0).then_some((w, h, upright))
+}
+
+/// A picture on white paper: what is see-through in it shows white, not black.
+pub fn on_white(img: &image::DynamicImage) -> image::RgbImage {
+    if !img.color().has_alpha() {
+        return img.to_rgb8();
+    }
+    let rgba = img.to_rgba8();
+    image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+        let [r, g, b, a] = rgba.get_pixel(x, y).0;
+        let mix = |c: u8| ((c as u32 * a as u32 + 255 * (255 - a as u32) + 127) / 255) as u8;
+        image::Rgb([mix(r), mix(g), mix(b)])
+    })
 }
 
 /// Read and decode a picture file.
@@ -248,92 +284,156 @@ fn limit_child(cmd: &mut std::process::Command) {
 fn limit_child(_: &mut std::process::Command) {}
 
 /// Run a text reader with limits: memory, CPU time, a wall-clock timeout (the reader is
-/// killed past it) and a cap on the text kept.
+/// killed past it) and a cap on the text kept (what is past it is dropped).
 fn run_reader(cmd: std::process::Command) -> Option<String> {
-    run_reader_for(cmd, READ_TIMEOUT)
-}
-
-fn run_reader_for(mut cmd: std::process::Command, timeout: std::time::Duration) -> Option<String> {
-    use std::io::Read;
-    use std::process::Stdio;
-    // tesseract would start one thread per core for each document
-    cmd.env("OMP_THREAD_LIMIT", "1").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    limit_child(&mut cmd);
-    let mut child = cmd.spawn().ok()?;
-    let stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let _ = stdout.take(MAX_TEXT_BYTES).read_to_end(&mut out);
-        out
-    });
-    let start = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    // after a timeout the reading thread is left to end on its own (a stray grandchild
-    // could keep the pipe open)
-    status.filter(|s| s.success())?;
-    let out = reader.join().ok()?;
+    let out = run_limited(cmd, None, READ_TIMEOUT, MAX_TEXT_BYTES)?;
     Some(String::from_utf8_lossy(&out).to_string())
 }
 
-/// Read the text of an image (OCR) or a PDF. Empty when nothing could be read.
+fn run_limited(
+    mut cmd: std::process::Command,
+    input: Option<Vec<u8>>,
+    timeout: std::time::Duration,
+    max: u64,
+) -> Option<Vec<u8>> {
+    use std::io::{Read, Write};
+    use std::process::Stdio;
+    // tesseract would start one thread per core for each document
+    cmd.env("OMP_THREAD_LIMIT", "1").stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    limit_child(&mut cmd);
+    let mut child = cmd.spawn().ok()?;
+    if let (Some(mut stdin), Some(bytes)) = (child.stdin.take(), input) {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&bytes);
+        });
+    }
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = stdout.take(max).read_to_end(&mut out);
+        let _ = tx.send(out);
+    });
+    let start = std::time::Instant::now();
+    let mut out = None;
+    let ended = loop {
+        if out.is_none() {
+            out = rx.try_recv().ok();
+        }
+        // enough text: the rest of the document is not read
+        if out.as_ref().is_some_and(|o: &Vec<u8>| o.len() as u64 >= max) {
+            break None;
+        }
+        match child.try_wait() {
+            Ok(Some(s)) => break Some(s.success()),
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(std::time::Duration::from_millis(20)),
+            _ => break Some(false),
+        }
+    };
+    if ended != Some(true) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // (a stray grandchild could keep the pipe open: never wait for it long)
+    let out = out.or_else(|| rx.recv_timeout(std::time::Duration::from_secs(5)).ok())?;
+    let full = out.len() as u64 >= max;
+    (ended != Some(false) || full).then_some(out)
+}
+
+/// What came of reading a document.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Reading {
+    /// its text, empty when there is none
+    Text(String),
+    /// the reader is not installed or did not succeed: to be tried again at another start
+    Later,
+}
+
+/// Most pages of a scanned PDF that are read.
+const MAX_SCANNED_PAGES: usize = 30;
+
+fn ocr(input: Vec<u8>) -> Option<String> {
+    let mut c = crate::platform::command("tesseract");
+    c.arg("stdin").arg("stdout").arg("-l").arg(ocr_lang());
+    let out = run_limited(c, Some(input), READ_TIMEOUT, MAX_TEXT_BYTES)?;
+    Some(String::from_utf8_lossy(&out).to_string())
+}
+
+/// The text of a PDF made of pictures: each page is drawn, then read like a photo.
+fn read_scanned(path: &Path) -> Option<String> {
+    let mut text = String::new();
+    for page in 1..=MAX_SCANNED_PAGES {
+        let p = page.to_string();
+        let mut c = crate::platform::command("pdftoppm");
+        c.args(["-r", "200", "-gray", "-png", "-singlefile", "-f", &p, "-l", &p]).arg(path);
+        // past the last page there is nothing to draw
+        let png = run_limited(c, None, READ_TIMEOUT, MAX_PICTURE_BYTES).filter(|b| !b.is_empty());
+        let Some(png) = png else { break };
+        text.push_str(&ocr(png)?);
+        text.push('\n');
+        if text.len() as u64 >= MAX_TEXT_BYTES {
+            break;
+        }
+    }
+    Some(text)
+}
+
+/// Read the text of an image (OCR) or a PDF.
 /// Only regular files whose content is a picture or a PDF are handed to the readers.
-pub fn read_text(path: &Path) -> String {
-    let Some(kind) = kind_of(path, crate::safefs::Links::Refuse) else { return String::new() };
+pub fn read_text(path: &Path) -> Reading {
+    let nothing = Reading::Text(String::new());
+    let Some(kind) = kind_of(path, crate::safefs::Links::Refuse) else { return nothing };
     if std::fs::metadata(path).map(|m| m.len() > MAX_PICTURE_BYTES).unwrap_or(true) {
-        return String::new();
+        return nothing;
+    }
+    let have = tools();
+    if !(if kind == Kind::Pdf { have.pdf } else { have.ocr }) {
+        return Reading::Later;
     }
     // (attachment paths are absolute, so they are never read as options)
-    let cmd = if kind == Kind::Pdf {
+    let text = if kind == Kind::Pdf {
         let mut c = crate::platform::command("pdftotext");
         c.arg("-layout").arg(path).arg("-");
-        c
+        match run_reader(c) {
+            Some(t) if t.trim().is_empty() && have.ocr => read_scanned(path),
+            t => t,
+        }
     } else {
         let mut c = crate::platform::command("tesseract");
         c.arg(path).arg("stdout").arg("-l").arg(ocr_lang());
-        c
+        run_reader(c)
     };
-    match run_reader(cmd) {
-        Some(t) => {
-            // tidy: collapse runs of blank lines
-            let mut lines: Vec<&str> = Vec::new();
-            for l in t.lines() {
-                let l = l.trim_end();
-                if l.trim().is_empty() && lines.last().map(|x| x.trim().is_empty()).unwrap_or(true) {
-                    continue;
-                }
-                lines.push(l);
-            }
-            lines.join("\n").trim().to_string()
+    let Some(t) = text else { return Reading::Later };
+    // tidy: collapse runs of blank lines
+    let mut lines: Vec<&str> = Vec::new();
+    for l in t.lines() {
+        let l = l.trim_end();
+        if l.trim().is_empty() && lines.last().map(|x| x.trim().is_empty()).unwrap_or(true) {
+            continue;
         }
-        None => String::new(),
+        lines.push(l);
     }
+    Reading::Text(lines.join("\n").trim().to_string())
 }
 
 /// Background text reading for attachments: a queue, read by at most `MAX_READERS`
 /// documents at a time (attachments may arrive by the dozen from a sync).
 pub struct Reader {
-    tx: Sender<(u64, String, String)>,
-    rx: Receiver<(u64, String, String)>,
+    tx: Sender<(u64, String, Reading)>,
+    rx: Receiver<(u64, String, Reading)>,
     /// queued or being read
     pending: HashSet<(u64, String)>,
     queue: VecDeque<(u64, String, PathBuf)>,
+    /// could not be read this time (no reader installed, or it failed)
+    later: HashSet<(u64, String)>,
     running: usize,
 }
 
 impl Default for Reader {
     fn default() -> Self {
         let (tx, rx) = channel();
-        Self { tx, rx, pending: HashSet::new(), queue: VecDeque::new(), running: 0 }
+        Self { tx, rx, pending: HashSet::new(), queue: VecDeque::new(), later: HashSet::new(), running: 0 }
     }
 }
 
@@ -350,7 +450,11 @@ impl Reader {
     pub fn queue_unread(&mut self, lib: &Library, ctx: &egui::Context) {
         for n in &lib.notes {
             for a in &n.attachments {
-                if !a.read && !self.pending.contains(&(n.id, a.name.clone())) {
+                if a.read {
+                    continue;
+                }
+                let key = (n.id, a.name.clone());
+                if !self.pending.contains(&key) && !self.later.contains(&key) {
                     self.pending.insert((n.id, a.name.clone()));
                     self.queue.push_back((n.id, a.name.clone(), path_of(n.id, a)));
                 }
@@ -369,12 +473,35 @@ impl Reader {
         }
     }
 
+    /// Documents marked as read without any text while their reader was not installed (or
+    /// by a version that did not look at scanned PDFs) are read again once it is there.
+    pub fn read_again(&mut self, lib: &mut Library) {
+        let have = tools();
+        let (images, pdfs) = (have.ocr && !lib.read_images, have.pdf && have.ocr && !lib.read_scans);
+        if !images && !pdfs {
+            return;
+        }
+        for a in lib.notes.iter_mut().flat_map(|n| &mut n.attachments) {
+            // (a sketch has no text to look for)
+            let image = a.is_image() && !a.name.ends_with(".png.sketch.json");
+            if a.read && a.text.is_empty() && ((images && image) || (pdfs && a.is_pdf())) {
+                a.read = false;
+            }
+        }
+        lib.read_images |= images;
+        lib.read_scans |= pdfs;
+    }
+
     /// Store finished results; returns true when something changed.
     pub fn poll(&mut self, lib: &mut Library) -> bool {
         let mut changed = false;
         while let Ok((id, name, text)) = self.rx.try_recv() {
             self.running = self.running.saturating_sub(1);
             self.pending.remove(&(id, name.clone()));
+            let Reading::Text(text) = text else {
+                self.later.insert((id, name));
+                continue;
+            };
             if let Some(n) = lib.get_mut(id) {
                 if let Some(a) = n.attachments.iter_mut().find(|a| a.name == name) {
                     a.text = text;
@@ -441,7 +568,7 @@ mod tests {
         // a PDF by name only: never handed to pdftotext
         let fake = dir.join("fake.pdf");
         std::fs::write(&fake, "#!/bin/sh\n").unwrap();
-        assert_eq!(read_text(&fake), "");
+        assert_eq!(read_text(&fake), Reading::Text(String::new()));
         assert_eq!(kind_of(&fake, crate::safefs::Links::Refuse), None);
     }
 
@@ -452,7 +579,7 @@ mod tests {
         let mut slow = std::process::Command::new("sh");
         slow.arg("-c").arg("sleep 60");
         let t = std::time::Instant::now();
-        assert_eq!(run_reader_for(slow, std::time::Duration::from_millis(500)), None);
+        assert_eq!(run_limited(slow, None, std::time::Duration::from_millis(500), 1000), None);
         assert!(t.elapsed() < std::time::Duration::from_secs(10));
         // and it runs with CPU, memory and file-size limits
         let mut cmd = std::process::Command::new("sh");
@@ -463,6 +590,46 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         assert_eq!(lines[1], (READ_MEMORY / 1024).to_string(), "memory limit");
         assert_eq!(lines[2], "0", "no file writes");
+        // a document with too much text keeps its beginning
+        let mut long = std::process::Command::new("sh");
+        long.arg("-c").arg("yes texte");
+        assert_eq!(run_limited(long, None, std::time::Duration::from_secs(20), 600).map(|o| o.len()), Some(600));
+        // and what a reader is given on its input reaches it
+        let mut copy = std::process::Command::new("cat");
+        copy.arg("-");
+        let given = vec![7u8; 300_000];
+        assert_eq!(run_limited(copy, Some(given.clone()), READ_TIMEOUT, 1 << 20), Some(given));
+    }
+
+    #[test]
+    fn pictures_open_upright_and_on_white() {
+        // every format the chooser offers can be decoded
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(6, 4, image::Rgb([10, 200, 30])));
+        for f in [
+            image::ImageFormat::Png,
+            image::ImageFormat::Jpeg,
+            image::ImageFormat::Gif,
+            image::ImageFormat::WebP,
+            image::ImageFormat::Bmp,
+            image::ImageFormat::Tiff,
+        ] {
+            let mut out = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut out, f).unwrap();
+            assert!(Kind::sniff(out.get_ref()).is_some(), "{f:?}");
+            assert_eq!(decode_picture(out.get_ref()).map(|i| (i.width(), i.height())), Some((6, 4)), "{f:?}");
+        }
+        // a phone photo that says "turn me a quarter to the right" (EXIF orientation 6)
+        let mut jpg = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut jpg, image::ImageFormat::Jpeg).unwrap();
+        let exif = b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let mut turned = jpg.get_ref()[..2].to_vec();
+        turned.extend([0xFF, 0xE1, 0, exif.len() as u8 + 2]);
+        turned.extend(exif);
+        turned.extend(&jpg.get_ref()[2..]);
+        assert_eq!(decode_picture(&turned).map(|i| (i.width(), i.height())), Some((4, 6)));
+        // see-through parts are white
+        let clear = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 0])));
+        assert_eq!(on_white(&clear).get_pixel(0, 0).0, [255, 255, 255]);
     }
 
     #[test]

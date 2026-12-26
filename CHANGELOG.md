@@ -5,6 +5,72 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Notes are never lost
+- The screen shown when the library cannot be read says how many notes can be found again, and offers *Get my notes back*: every note that can be read in the file, and those of the last good copy. *Try again*, *Open the folder* and *Start a new notebook* stay. A library file that has disappeared is said the same way.
+- A copy of the library is kept for each of the last three days you opened it (`copies/`).
+- Notes lost with a damaged library come back from the sync repository, instead of being erased there.
+
+### Changed
+- **The window takes Grassfield's form.** Two new themes, Grassfield light and Grassfield dark, are the default: they follow the desktop's appearance, and in a Grassfield session its accent colour and contrast (XDG Settings portal). A library still on the first theme, the former default, follows too; a theme you chose is kept. The 28 other themes stay in *Settings → Appearance*.
+- Inter for the interface and Fraunces for the titles, from the system's fonts (none ships with the app); the former fonts are the fallback.
+- One bar at the top of the window. In a Grassfield session the app draws it, with the window's buttons in Grassfield's capsule; elsewhere the desktop's title bar stays.
+- The toolbar's buttons are grouped in capsules, and every icon is drawn as lines (`assets/symbols`): no more emoji in buttons, lists and menus.
+- A new app icon, a notebook on red earth. The former one stays in *Settings → App icon* ("Prairie").
+- French says *Réglages* and *Coffre* (the system's vault for passwords; in Grassfield, *Coffre* and *Vault* alone), with typographic apostrophes and spaces; counts are written "1 note", "3 notes".
+- The time is written with AM and PM where the rest of the screen writes it so (Grassfield's clock setting, else the computer's region).
+- Search heeds neither accents nor capitals: `elodie` finds *Élodie*.
+- A click in the blank under or beside a note's text writes there.
+
+### Added
+- Tables: columns in line in the editor, `Tab` from cell to cell, *Insert a table*, and real tables in every export.
+- *Print…* (`Ctrl+P`), through the system's Print panel.
+- The app's menus in the desktop's menu bar (Grassfield, KDE): File, Edit, Format, Note and View, with their shortcuts and ticks.
+- Screen readers read the window: its buttons, its list and what is typed. Every row and button has a name, and a ring shows what the keyboard is on.
+- The desktop entry has a generic name and keywords: « bloc-notes », « notepad » and « texte » find the app.
+
+### Security
+- Releases: only the job that publishes may write to the repository, every action is pinned to a commit, and each program carries a signed statement of its origin. `cargo audit` runs with every change; `serde_json` 1.0.157.
+
+## [1.1.0]
+
+### Notes are never lost
+Fixes for the audit of the whole app of December 2026.
+- A library that cannot be read (permissions, a damaged file, a newer version) is reported on its own screen and left as it is. The sample notes never replace it.
+- A failed save stays marked as unsaved, is tried again, and a banner says why. Closing the window asks first.
+- A second window shows your real notes, read-only, follows what the first one saves, and takes over when it is closed. The lock belongs to the system, so nothing blocks the app after a crash.
+- Questions before anything that cannot be undone: *Delete forever*, removing a document, removing or merging a tag, leaving a sketch or a crop, cropping a sketch.
+- Keyboard shortcuts no longer act on a note hidden behind the settings or a Markdown file.
+- A sketch too large to be opened again is refused when it is saved, and one that cannot be read is never replaced by an empty page.
+- Crop keeps the original picture (*Back to the original*).
+- A Markdown file that cannot be saved can be saved elsewhere, tried again or given up; on a full disk its old text stays whole.
+
+### Sync
+- Changing the repository, an interrupted sync, a git in another language, a personal git configuration (signing, hooks) or a damaged local copy no longer lose notes or block sync.
+- Pinned, archived and trashed states, and removed documents, reach the other computers.
+- A note that cannot be read in the repository is kept here. A note changed on two computers keeps the older text as a separate note. A note erased elsewhere goes to the trash.
+- When half of your notes or more disappear from the repository, sync stops and asks.
+- Files in the repository that are not from the app are left alone. The sample notes of a new computer are not added to a notebook that has notes.
+- Every git command has a time limit. Automatic syncs are silent when nothing changed.
+
+### Exports
+- PDF and JPG: paragraphs of any length, page breaks between lines, bold, italic, links, nested lists, code in a fixed-width font, transparency, emoji and other scripts. A very long note becomes several JPG files.
+- Word and RTF include pictures, links and nested lists. HTML and ePub convert links, `[[note links]]`, `__bold__` and numbered lists.
+- TXT keeps the text as written (`E=mc2`, web addresses, code).
+- A TextBundle of a standalone Markdown file includes its pictures.
+- A file is replaced only once the new one is complete, and exporting several notes says which ones failed.
+
+### Changed
+- WebP, GIF, BMP and TIFF pictures are shown, cropped and exported, and phone photos are turned the right way.
+- Pictures named like `photo (1).png` are shown in the text, on the full width of the column.
+- Scanned PDFs are read (with `pdftoppm` and Tesseract), and documents added before Tesseract was installed are read once it is.
+- Duplicating a note copies its documents. Emptying the trash erases them.
+- `_italic_`, `~~~` code blocks, addresses with parentheses, and `Ctrl+click` on `[text](address)` work in notes.
+- Tags: `#section` in a link and boxes in a code block no longer count; the tree is in the right order; invalid names are refused.
+- Markdown files: closing a tab in the background keeps the one on screen, mixed line endings are kept, encoded links such as `caf%C3%A9.md` open.
+- The light/dark button returns to the theme you had chosen, and the width of the sidebar is kept.
+- Windows and macOS: the app starts in the system's language, and the file chooser reaches the other disks.
+- `Ctrl+Shift+Z` redoes in sketches. The list of shortcuts is complete.
+
 ### Security
 Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026-11-08.md](docs/SECURITY-AUDIT-2026-11-08.md).
 - Sync never follows links committed to the repository, and never reads or writes outside its folders.
@@ -18,25 +84,7 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - Renaming tags with letters such as "İ" no longer crashes; note ids can no longer overflow.
 - Re-audit of 2026-11-09: the token is only used with `https://` repositories (plain `http://` and other schemes are refused) and reaches git's askpass helper through a private file, never git's environment; sketch data is bounded; a keystroke only restyles its own line (styling stops at 512 KiB); saves keep the owner, group, attributes and ACLs, or write in place after a backup; only a data folder the app created is made private; exports keep the name chosen in the Save panel; the portal has a timeout.
 
-- A synced note whose file cannot be read is not taken for a deleted one: it is deleted nowhere, and the file stays in the repository. A `README.md` or a file put in the repository by hand stays too.
-- Releases: only the job that publishes may write to the repository, every action is pinned to a commit, and each program carries a signed statement of its origin. `cargo audit` runs with every change; `serde_json` 1.0.157.
-
-### Changed
-- French says *Réglages* and *Coffre* (the system's vault for passwords; in Grassfield, *Coffre* and *Vault* alone), with typographic apostrophes and spaces; counts are written "1 note", "3 notes".
-- The time is written with AM and PM where the rest of the screen writes it so (Grassfield's clock setting, else the computer's region).
-- **The window takes Grassfield's form.** Two new themes, Grassfield light and Grassfield dark, are the default: they follow the desktop's appearance, and in a Grassfield session its accent colour and contrast (XDG Settings portal). A library still on the first theme, the former default, follows too; a theme you chose is kept. The 28 other themes stay in *Settings → Appearance*.
-- Inter for the interface and Fraunces for the titles, from the system's fonts (none ships with the app); the former fonts are the fallback.
-- One bar at the top of the window. In a Grassfield session the app draws it, with the window's buttons in Grassfield's capsule; elsewhere the desktop's title bar stays.
-- The toolbar's buttons are grouped in capsules, and every icon is drawn as lines (`assets/symbols`): no more emoji in buttons, lists and menus.
-- A new app icon, a notebook on red earth. The former one stays in *Settings → App icon* ("Prairie").
-
 ### Added
-- Tables: columns in line in the editor, `Tab` from cell to cell, *Insert a table*, and real tables in every export.
-- *Print…* (`Ctrl+P`), through the system's Print panel.
-- A copy of the notes for each of the last three days they were opened.
-- Screen readers read the window: its buttons, its list and what is typed.
-- The app's menus in the desktop's menu bar (Grassfield, KDE): File, Edit, Format, Note and View, with their shortcuts and ticks.
-- Every row and button has a name for screen readers, and a ring shows what the keyboard is on.
 - The desktop's own Open and Save panels (XDG desktop portal), with the built-in chooser as a fallback.
 - In the Grassfield desktop, the "Open .md files with Grassfield Notes" button is hidden: the session sets the default itself.
 - Release builds for all three systems: a Linux archive with icon and desktop file, a Windows zip, and a universal macOS `Grassfield Notes.app` (Apple Silicon and Intel).
@@ -45,19 +93,11 @@ Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026
 - `--version` and `--write-icon <file.png>` command-line options.
 
 ### Fixed
-- **Notes that cannot be read are never replaced.** A damaged or unreadable `library.json` gave way to the sample notes, without a word. Now the app says it, saves nothing, and gets back every note that can be read, in the file and in the last good copy; the file is kept.
-- A change that cannot be saved (a full disk) is no longer forgotten: it is tried again, said at the top of the window, and before it closes.
-- A sketch whose data is damaged no longer opens as an empty page over its picture; a picture edited into another format never takes the name of another one.
-- A second window shows your notes, read only, as it says (it showed the sample notes).
-- Search finds accented words typed without accents, and the other way round.
-- A click in the blank under or beside a note's text writes there.
 - Opening links, attachments, images and folders did nothing on every system. They now open with the system's default app.
 - Windows: running git, tesseract or pdftotext no longer flashes a console window.
 - Markdown files with Windows line endings keep them when saved.
 - Fonts are found in the standard macOS and Windows font folders, including per-user fonts.
 - macOS: the extra `-psn_…` launch argument is no longer mistaken for a file to open.
-- The desktop entry has a generic name and keywords: « bloc-notes », « notepad »
-  and « texte » find the app.
 
 ## [1.0.0]
 First public release.

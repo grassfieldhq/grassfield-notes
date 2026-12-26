@@ -55,18 +55,20 @@ Please update the pictures in `docs/screenshots/` if your change alters the look
 src/
   main.rs          start-up, fonts, command line (--screenshot, files to open)
   model.rs         notes, tags, filters, settings, saving library.json
-  rescue.rs        reading library.json, its daily copies, and what to do when it cannot be read
+  rescue.rs        the daily copies of library.json, and what can be found again when it cannot be read
   table.rs         Markdown tables: reading, the Tab key, laying out
-  markdown.rs      live Markdown styling for the editor, HTML export
+  markdown.rs      live Markdown styling for the editor
+  inline.rs        what a line is made of: code, links, tags (the editor and the exports read it alike)
   theme.rs         the 30 themes (Grassfield's two follow the desktop)
   system.rs        the desktop's appearance (Settings portal)
   menubar.rs       the menus in the desktop's menu bar
   symbols/         the icons, made from assets/symbols by tools/symbols.py
-  i18n.rs          languages; i18n_a … i18n_e.rs hold the translation tables
+  i18n.rs          languages; i18n_a … i18n_f.rs hold the translation tables
   attach.rs        attachments, text reading (tesseract / pdftotext), thumbnails
   sketch.rs        sketch data, drawing into PNG
-  export.rs        TXT, Markdown, TextBundle, RTF, DOCX, ePub (+ a small ZIP writer)
+  export.rs        TXT, Markdown, TextBundle, RTF, DOCX (+ a small ZIP writer)
   export/render.rs PDF (embedded fonts) and JPG rendering
+  export/html.rs   web page and ePub
   sync.rs          GitHub sync through the git program
   icons.rs         the 16 app icons (Grassfield's notebook, and 15 drawn in code)
   fonts.rs         finds system fonts for the window and for exports
@@ -74,7 +76,8 @@ src/
   app.rs           application state, actions, shortcuts, main frame
   app/             one file per part of the window: sidebar, list, editor, overlay
                    (check boxes / pictures over text), panels, settings, attachments,
-                   sketcher, imageedit, files (standalone Markdown files)
+                   sketcher, imageedit, files (standalone Markdown files), confirm
+                   (questions and banners), damaged (an unreadable library)
   tests.rs         unit and integration tests
 packaging/         desktop entry for Linux
 docs/screenshots/  pictures used in the README
@@ -88,7 +91,7 @@ A few design notes:
 - **Reading**: a library that is there and cannot be read is never "no library" (`rescue.rs`): nothing is saved until the person has answered, and the file is put aside, never written over. The same goes for a sketch, for a file another window sent, and for a note of the repository.
 
 ## Translations
-All interface text is written in French in the code and wrapped in `crate::i18n::tr("…")` (or `trf("… {name} …", &[("name", &value)])` for text with values). Translations live in `src/i18n_a.rs` … `src/i18n_e.rs` as rows of `[fr, en, es, de, it, pt]`.
+All interface text is written in French in the code and wrapped in `crate::i18n::tr("…")` (or `trf("… {name} …", &[("name", &value)])` for text with values). Translations live in `src/i18n_a.rs` … `src/i18n_f.rs` as rows of `[fr, en, es, de, it, pt]`.
 
 - **To fix a translation**: edit the matching row.
 - **Counts**: a text about several things has two forms, `trn(n, "{n} note", "{n} notes", …)`: never "note(s)".

@@ -1,5 +1,6 @@
 //! Live Markdown styling for the editor: turns note text into a styled layout job.
 
+use crate::inline::{next_index, parts, Fences, LineKind, LinkKind};
 use crate::model::{image_ref, tag_spans, EditorFont};
 use crate::theme::Theme;
 use eframe::egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
@@ -208,16 +209,6 @@ pub const MAX_STYLED_LINE: usize = 20_000;
 /// costs a few tens of milliseconds.
 pub const MAX_STYLED_TEXT: usize = 512 * 1024;
 
-/// For every index `i`, the first index `j >= i` where `hit(j)` holds (`n` when none).
-/// Lets each search below jump straight to its answer, so a line is styled in linear time.
-fn next_index(n: usize, hit: impl Fn(usize) -> bool) -> Vec<usize> {
-    let mut next = vec![n; n + 1];
-    for i in (0..n).rev() {
-        next[i] = if hit(i) { i } else { next[i + 1] };
-    }
-    next
-}
-
 /// Mark inline styling for the chars of `content`. Returns per-char flags.
 ///
 /// Runs in linear time: every forward search uses a precomputed "next match" table
@@ -228,89 +219,25 @@ fn inline_flags(content: &str, base: Flags) -> Vec<(usize, Flags)> {
     let mut flags = vec![base; n];
     let mut protected = vec![false; n];
     let byte_to_idx = |b: usize| chars.partition_point(|(bi, _)| *bi < b);
-    let is = |i: usize, c: char| i < n && chars[i].1 == c;
 
-    // code spans
-    let next_tick = next_index(n, |j| chars[j].1 == '`');
-    let mut i = 0;
-    while i < n {
-        if chars[i].1 == '`' {
-            let j = next_tick[i + 1];
-            if j < n {
-                for k in i..=j {
-                    flags[k].code = true;
-                    protected[k] = true;
-                }
-                flags[i].marker = true;
-                flags[j].marker = true;
-                i = j + 1;
-                continue;
-            }
+    // code spans and links
+    let found = parts(content);
+    for (s, e) in found.code {
+        let (si, ei) = (byte_to_idx(s), byte_to_idx(e));
+        for k in si..ei {
+            flags[k].code = true;
+            protected[k] = true;
         }
-        i += 1;
+        flags[si].marker = true;
+        flags[ei - 1].marker = true;
     }
-    // wiki links [[...]]
-    let next_close = next_index(n, |j| is(j, ']') && is(j + 1, ']'));
-    i = 0;
-    while i + 1 < n {
-        if !protected[i] && chars[i].1 == '[' && chars[i + 1].1 == '[' {
-            let j = next_close[i + 2];
-            if j + 1 < n {
-                for k in i..=j + 1 {
-                    flags[k].link = true;
-                    protected[k] = true;
-                }
-                for k in [i, i + 1, j, j + 1] {
-                    flags[k].marker = true;
-                }
-                i = j + 2;
-                continue;
-            }
-        }
-        i += 1;
-    }
-    // markdown links [text](url)
-    let next_bracket = next_index(n, |j| chars[j].1 == ']');
-    let next_paren = next_index(n, |j| chars[j].1 == ')');
-    i = 0;
-    while i < n {
-        if !protected[i] && chars[i].1 == '[' {
-            let j = next_bracket[i + 1];
-            if j + 1 < n && chars[j + 1].1 == '(' {
-                let k = next_paren[(j + 2).min(n)];
-                if k < n {
-                    for m in i..=k {
-                        protected[m] = true;
-                        flags[m].link = true;
-                    }
-                    flags[i].marker = true;
-                    for m in j..=k {
-                        flags[m].marker = true;
-                    }
-                    i = k + 1;
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
-    // bare urls
-    for scheme in ["https://", "http://"] {
-        let mut start = 0;
-        while let Some(p) = content[start..].find(scheme) {
-            let b = start + p;
-            let e = content[b..].find(char::is_whitespace).map(|x| b + x).unwrap_or(content.len());
-            let (si, ei) = (byte_to_idx(b), byte_to_idx(e));
-            if si < n && !protected[si] {
-                for k in si..ei {
-                    flags[k].link = true;
-                    protected[k] = true;
-                }
-            }
-            start = e.max(b + 1);
-            if start >= content.len() {
-                break;
-            }
+    for l in found.links {
+        let (si, ei) = (byte_to_idx(l.start), byte_to_idx(l.end));
+        let (ts, te) = (byte_to_idx(l.text.0), byte_to_idx(l.text.1));
+        for k in si..ei {
+            flags[k].link = true;
+            flags[k].marker = k < ts || k >= te;
+            protected[k] = true;
         }
     }
     // tags
@@ -324,10 +251,12 @@ fn inline_flags(content: &str, base: Flags) -> Vec<(usize, Flags)> {
         }
     }
     // paired delimiters
-    let pairs: [(&str, u8); 5] = [("**", 0), ("__", 0), ("~~", 1), ("==", 2), ("*", 3)];
+    let pairs: [(&str, u8); 6] = [("**", 0), ("__", 0), ("~~", 1), ("==", 2), ("*", 3), ("_", 3)];
     for (delim, kind) in pairs {
         let d: Vec<char> = delim.chars().collect();
         let dl = d.len();
+        // "_" inside a word (snake_case) is a letter like any other
+        let in_word = |i: usize| d[0] == '_' && i < n && chars[i].1.is_alphanumeric();
         // Markers found during this pass sit behind the scan position, so the table of
         // closing positions computed from the state before the pass stays exact.
         let at = |i: usize, protected: &Vec<bool>, flags: &Vec<Flags>| -> bool {
@@ -337,13 +266,15 @@ fn inline_flags(content: &str, base: Flags) -> Vec<(usize, Flags)> {
             j > 0
                 && at(j, &protected, &flags)
                 && !chars[j - 1].1.is_whitespace()
-                // for single '*', skip if part of a longer run
-                && !(dl == 1 && j + 1 < n && chars[j + 1].1 == '*')
+                && !in_word(j + dl)
+                // for a single '*' or '_', skip if part of a longer run
+                && !(dl == 1 && j + 1 < n && chars[j + 1].1 == d[0])
         });
         let mut i = 0;
         while i < n {
             if at(i, &protected, &flags) && i + dl < n && !chars[i + dl].1.is_whitespace() {
-                if dl == 1 && ((i + 1 < n && chars[i + 1].1 == '*') || (i > 0 && chars[i - 1].1 == '*')) {
+                let run = dl == 1 && ((i + 1 < n && chars[i + 1].1 == d[0]) || (i > 0 && chars[i - 1].1 == d[0]));
+                if run || (i > 0 && in_word(i - 1)) {
                     i += 1;
                     continue;
                 }
@@ -371,6 +302,74 @@ fn inline_flags(content: &str, base: Flags) -> Vec<(usize, Flags)> {
         }
     }
     chars.iter().zip(flags).map(|((b, _), f)| (*b, f)).collect()
+}
+
+/// A piece of a line with one style, for the exports: the symbols are gone, what they
+/// meant is kept. Read by the same code as the styling on screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Span {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub mark: bool,
+    pub code: bool,
+    /// where a link leads (not for `[[…]]`, which only means something inside the app)
+    pub link: Option<String>,
+}
+
+pub fn spans(content: &str) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    let mut last_link = usize::MAX;
+    let links = parts(content).links;
+    let mut at = 0;
+    let flags = inline_flags(content, Flags::default());
+    for (k, (b, f)) in flags.iter().enumerate() {
+        while at < links.len() && links[at].end <= *b {
+            at += 1;
+        }
+        let inside = at < links.len() && links[at].start <= *b;
+        if inside && links[at].text.0 == links[at].text.1 && last_link != at {
+            // a link or a picture without words: show where it leads
+            last_link = at;
+            let link = matches!(links[at].kind, LinkKind::Markdown).then(|| links[at].target.clone());
+            out.push(Span { text: links[at].target.clone(), link, ..Default::default() });
+        }
+        if f.marker {
+            continue;
+        }
+        let e = flags.get(k + 1).map(|x| x.0).unwrap_or(content.len());
+        let link = if inside { at } else { usize::MAX };
+        let target = match links.get(link).map(|l| l.kind) {
+            Some(LinkKind::Markdown | LinkKind::Url) => Some(links[link].target.clone()),
+            _ => None,
+        };
+        let s = Span {
+            text: String::new(),
+            bold: f.bold,
+            italic: f.italic,
+            strike: f.strike,
+            mark: f.highlight,
+            code: f.code,
+            link: target,
+        };
+        match out.last_mut() {
+            Some(p) if link == last_link && Span { text: String::new(), ..p.clone() } == s => {
+                p.text.push_str(&content[*b..e])
+            }
+            _ => out.push(Span { text: content[*b..e].to_string(), ..s }),
+        }
+        last_link = link;
+    }
+    out
+}
+
+/// The words of a line without its symbols.
+pub fn plain(content: &str) -> String {
+    if !content.contains(['*', '_', '~', '=', '`', '[']) {
+        return content.to_string();
+    }
+    spans(content).into_iter().map(|s| s.text).collect()
 }
 
 /// The whole text in the body style, with no Markdown styling (for very large texts).
@@ -547,7 +546,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
     };
 
     let mut offset = 0;
-    let mut in_fence = false;
+    let mut fences = Fences::default();
     let all: Vec<&str> = text.split_inclusive('\n').collect();
     let bare: Vec<&str> = all.iter().map(|l| l.strip_suffix('\n').unwrap_or(l)).collect();
     // the lines still in the table being styled, and the room to add in each of its cells
@@ -555,7 +554,8 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
     for (k, raw) in all.iter().enumerate() {
         let line = bare[k];
         let nl = raw.len() - line.len();
-        if rows.len() == 0 && !in_fence {
+        let kind = fences.feed(line);
+        if rows.len() == 0 && kind == LineKind::Text {
             if let Some((table, n)) = crate::table::at(&bare, k) {
                 rows = table_rows(&bare[k..k + n], &table.align, style, cache, &mut next_lines).into_iter();
             }
@@ -578,13 +578,12 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
             offset += raw.len();
             continue;
         }
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
+        if kind == LineKind::Fence {
             push(&mut job, offset, offset + raw.len(), Flags { fence: true, marker: true, ..Default::default() });
             offset += raw.len();
             continue;
         }
-        if in_fence {
+        if kind == LineKind::Code {
             push(&mut job, offset, offset + raw.len(), Flags { fence: true, ..Default::default() });
             offset += raw.len();
             continue;
@@ -640,146 +639,6 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
         });
     }
     job
-}
-
-/// Convert a markdown note to a simple standalone HTML page.
-fn base64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len() * 4 / 3 + 4);
-    for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = (b[0] as u32) << 16 | (b[1] as u32) << 8 | b[2] as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
-/// `dir` is the note's attachment folder: pictures are embedded in the page.
-pub fn to_html(title: &str, text: &str, dir: Option<&std::path::Path>) -> String {
-    /// Escapes text and attribute values alike (quotes included).
-    fn esc(s: &str) -> String {
-        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
-    }
-    fn inline(s: &str) -> String {
-        let s = esc(s);
-        let mut out = String::new();
-        let mut rest = s.as_str();
-        let rules: [(&str, &str, &str); 5] = [
-            ("**", "<strong>", "</strong>"),
-            ("~~", "<del>", "</del>"),
-            ("==", "<mark>", "</mark>"),
-            ("`", "<code>", "</code>"),
-            ("*", "<em>", "</em>"),
-        ];
-        'outer: while !rest.is_empty() {
-            for (d, o, c) in rules {
-                if let Some(r) = rest.strip_prefix(d) {
-                    if let Some(e) = r.find(d) {
-                        if e > 0 {
-                            out.push_str(o);
-                            out.push_str(&r[..e]);
-                            out.push_str(c);
-                            rest = &r[e + d.len()..];
-                            continue 'outer;
-                        }
-                    }
-                }
-            }
-            let ch = rest.chars().next().unwrap();
-            out.push(ch);
-            rest = &rest[ch.len_utf8()..];
-        }
-        out
-    }
-    let mut body = String::new();
-    let mut in_list = false;
-    let mut in_code = false;
-    let lines: Vec<&str> = text.lines().collect();
-    let mut i = 0;
-    while let Some(line) = lines.get(i) {
-        i += 1;
-        let t = line.trim_start();
-        if t.starts_with("```") {
-            if in_code {
-                body.push_str("</code></pre>\n");
-            } else {
-                body.push_str("<pre><code>");
-            }
-            in_code = !in_code;
-            continue;
-        }
-        if in_code {
-            body.push_str(&esc(line));
-            body.push('\n');
-            continue;
-        }
-        let is_item = t.starts_with("- ") || t.starts_with("* ");
-        if is_item && !in_list {
-            body.push_str("<ul>\n");
-            in_list = true;
-        } else if !is_item && in_list {
-            body.push_str("</ul>\n");
-            in_list = false;
-        }
-        if let Some((table, n)) = crate::table::at(&lines, i - 1) {
-            body.push_str(&crate::export::html_table(&table, |c| inline(&c.replace("\\|", "|"))));
-            body.push('\n');
-            i += n - 1;
-            continue;
-        }
-        if let Some(name) = image_ref(t) {
-            // only pictures inside the note's own folder are embedded
-            let picture = dir
-                .and_then(|d| crate::safefs::confine(d, name))
-                .and_then(|p| crate::attach::read_picture(&p, crate::safefs::Links::Refuse));
-            match picture {
-                Some((b, kind)) => {
-                    body.push_str(&format!(
-                        "<p><img src=\"data:{};base64,{}\" alt=\"{}\" style=\"max-width:100%\"></p>\n",
-                        kind.mime(),
-                        base64(&b),
-                        esc(name)
-                    ));
-                }
-                None => body.push_str(&format!("<p><em>{}</em></p>\n", esc(&crate::export::image_placeholder(name)))),
-            }
-            continue;
-        }
-        let hashes = t.chars().take_while(|c| *c == '#').count();
-        if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
-            body.push_str(&format!("<h{hashes}>{}</h{hashes}>\n", inline(t[hashes + 1..].trim())));
-        } else if let Some(r) = t.strip_prefix("- [ ] ") {
-            body.push_str(&format!("<li><input type=\"checkbox\" disabled> {}</li>\n", inline(r)));
-        } else if let Some(r) = t.strip_prefix("- [x] ").or_else(|| t.strip_prefix("- [X] ")) {
-            body.push_str(&format!("<li><input type=\"checkbox\" checked disabled> {}</li>\n", inline(r)));
-        } else if is_item {
-            body.push_str(&format!("<li>{}</li>\n", inline(&t[2..])));
-        } else if let Some(r) = t.strip_prefix("> ") {
-            body.push_str(&format!("<blockquote>{}</blockquote>\n", inline(r)));
-        } else if t == "---" {
-            body.push_str("<hr>\n");
-        } else if t.is_empty() {
-            continue;
-        } else {
-            body.push_str(&format!("<p>{}</p>\n", inline(t)));
-        }
-    }
-    if in_list {
-        body.push_str("</ul>\n");
-    }
-    if in_code {
-        body.push_str("</code></pre>\n");
-    }
-    format!(
-        "<!DOCTYPE html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><title>{}</title>\n<style>body{{font-family:sans-serif;max-width:720px;margin:40px auto;line-height:1.6;color:#2b2f2a}}blockquote{{border-left:3px solid #4c9a52;margin:0;padding-left:12px;color:#666}}code{{background:#f0f2ec;padding:1px 4px;border-radius:3px}}pre{{background:#f0f2ec;padding:12px;border-radius:6px}}mark{{background:#f4eba5}}{}</style></head>\n<body>\n{}</body></html>\n",
-        crate::i18n::lang().code(),
-        esc(title),
-        crate::export::TABLE_STYLE,
-        body
-    )
 }
 
 #[cfg(test)]
@@ -944,5 +803,43 @@ mod tests {
         let at = |i: usize| f[i].1;
         assert!(at(4).bold && at(9).italic && at(14).strike && at(20).highlight && at(25).code);
         assert!(at(30).link && at(36).link);
+    }
+
+    #[test]
+    fn underscores_style_words_but_not_names() {
+        let sp = spans("un _mot_ et snake_case_name, __gras__ et a__b__c");
+        let find = |t: &str| sp.iter().find(|s| s.text == t).unwrap_or_else(|| panic!("{t}: {sp:?}"));
+        assert!(find("mot").italic && !find("mot").bold);
+        assert!(find("gras").bold);
+        assert_eq!(
+            sp.iter().map(|s| s.text.as_str()).collect::<String>(),
+            "un mot et snake_case_name, gras et a__b__c"
+        );
+    }
+
+    #[test]
+    fn plain_words_keep_symbols_that_style_nothing() {
+        for s in [
+            "E=mc2",
+            "https://ex.org/?id=5&p=2",
+            "~/Documents",
+            "2*3 = 6",
+            "a == b",
+            "https://ex.org/un_nom_long*",
+            "x ** y",
+        ] {
+            assert_eq!(plain(s), s);
+        }
+        assert_eq!(plain("**E=mc2** et ==ça== avec `a*b`"), "E=mc2 et ça avec a*b");
+        assert_eq!(plain("[le site](https://ex.org) et [[Ma note]]"), "le site et Ma note");
+    }
+
+    #[test]
+    fn spans_keep_styles_and_links() {
+        let sp = spans("a **b** [c](https://x.org/_(y)) https://z.org ![](p.png)");
+        assert_eq!(sp[1], Span { text: "b".into(), bold: true, ..Default::default() });
+        assert_eq!(sp[3], Span { text: "c".into(), link: Some("https://x.org/_(y)".into()), ..Default::default() });
+        assert!(sp.iter().any(|s| s.text == "https://z.org" && s.link.as_deref() == Some("https://z.org")));
+        assert!(sp.iter().any(|s| s.text == "p.png" && s.link.is_none()));
     }
 }

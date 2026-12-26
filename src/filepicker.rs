@@ -27,7 +27,29 @@ pub struct FilePicker {
     dir: PathBuf,
     selected: BTreeSet<PathBuf>,
     exts: Vec<&'static str>,
-    error: Option<String>,
+    /// other disks: drive letters on Windows, mounted volumes elsewhere
+    disks: Vec<PathBuf>,
+}
+
+/// The other disks of this computer (USB sticks, external and network drives).
+fn disks() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return ('A'..='Z').map(|l| PathBuf::from(format!("{l}:\\"))).filter(|p| p.is_dir()).collect();
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    let places = if cfg!(target_os = "macos") {
+        vec![PathBuf::from("/Volumes")]
+    } else {
+        vec![PathBuf::from("/run/media").join(&user), PathBuf::from("/media").join(&user), PathBuf::from("/mnt")]
+    };
+    let mut out: Vec<PathBuf> = places
+        .iter()
+        .filter_map(|p| std::fs::read_dir(p).ok())
+        .flat_map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()))
+        .collect();
+    out.sort();
+    out.truncate(20);
+    out
 }
 
 impl Default for FilePicker {
@@ -39,7 +61,7 @@ impl Default for FilePicker {
             dir: dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")),
             selected: BTreeSet::new(),
             exts: Vec::new(),
-            error: None,
+            disks: Vec::new(),
         }
     }
 }
@@ -71,7 +93,7 @@ impl FilePicker {
         self.panel = None;
         self.purpose = purpose;
         self.selected.clear();
-        self.error = None;
+        self.disks = disks();
         self.exts = match purpose {
             Purpose::Import | Purpose::OpenFile => vec!["md", "markdown", "mdown", "mkd", "txt", "text"],
             _ => {
@@ -157,6 +179,13 @@ impl FilePicker {
                             }
                         }
                     }
+                    for d in &self.disks {
+                        let name = d.file_name().map(|n| n.to_string_lossy().to_string());
+                        let label = format!("💾 {}", name.unwrap_or_else(|| d.display().to_string()));
+                        if ui.selectable_label(self.dir == *d, label).clicked() {
+                            self.dir = d.clone();
+                        }
+                    }
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -168,6 +197,7 @@ impl FilePicker {
                     ui.label(egui::RichText::new(self.dir.display().to_string()).color(t.muted).size(12.5));
                 });
                 ui.separator();
+                let mut error = None;
                 let mut entries: Vec<(String, PathBuf, bool)> = match std::fs::read_dir(&self.dir) {
                     Ok(rd) => rd
                         .filter_map(|e| e.ok())
@@ -182,7 +212,7 @@ impl FilePicker {
                         })
                         .collect(),
                     Err(e) => {
-                        self.error =
+                        error =
                             Some(crate::i18n::trf("Dossier illisible : {e}", &[("e", &e as &dyn std::fmt::Display)]));
                         Vec::new()
                     }
@@ -190,7 +220,7 @@ impl FilePicker {
                 entries.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase())));
                 let list_h = ui.available_height() - 52.0;
                 egui::ScrollArea::vertical().max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
-                    if entries.is_empty() {
+                    if entries.is_empty() && error.is_none() {
                         ui.add_space(20.0);
                         ui.label(egui::RichText::new(crate::i18n::tr("Aucun fichier compatible ici")).color(t.muted));
                     }
@@ -248,7 +278,7 @@ impl FilePicker {
                         }
                     }
                 });
-                if let Some(e) = &self.error {
+                if let Some(e) = &error {
                     ui.colored_label(Color32::from_rgb(0xC8, 0x38, 0x2E), e);
                 }
                 ui.separator();
@@ -282,7 +312,7 @@ impl FilePicker {
                 });
             },
         );
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             self.open = false;
         }
         if result.is_some() {

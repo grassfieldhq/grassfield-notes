@@ -126,7 +126,7 @@ impl GrassApp {
                             ui.set_min_width(200.0);
                             if chrome::menu_item(ui, &t, Symbol::Trash, crate::i18n::tr("Vider la corbeille")).clicked()
                             {
-                                self.confirm_empty_trash = true;
+                                self.actions.push(Action::Ask(Confirm::EmptyTrash));
                                 ui.close();
                             }
                         });
@@ -220,7 +220,7 @@ impl GrassApp {
                         if chrome::menu_item(ui, &t, Symbol::Trash, crate::i18n::tr("Retirer le tag des notes"))
                             .clicked()
                         {
-                            self.actions.push(Action::DeleteTag(tag.clone()));
+                            self.actions.push(Action::Ask(Confirm::DeleteTag(tag.clone())));
                             ui.close();
                         }
                     });
@@ -230,10 +230,26 @@ impl GrassApp {
 
         // bottom bar
         let bottom = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - 40.0), full.max);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bottom), |ui| {
+        let (row, side) = bottom.split_left_right_at_x(bottom.right() - 40.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
             let r = Self::sidebar_row(ui, &t, Symbol::Gear, crate::i18n::tr("Réglages"), None, false, 0.0);
             if r.clicked() {
                 self.show_settings = !self.show_settings;
+            }
+        });
+        let side = side.with_max_y(row.top() + 32.0);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(side).layout(Layout::right_to_left(Align::Center)), |ui| {
+            let symbol = if t.dark { Symbol::Sun } else { Symbol::Moon };
+            if chrome::tool(ui, &t, chrome::Tool::new(symbol, crate::i18n::tr("Basculer clair / sombre"))).clicked() {
+                // back to the last theme used of the other kind
+                let all = theme::all();
+                let kept = self.lib.settings.other_theme.filter(|i| all.get(*i).is_some_and(|o| o.dark != t.dark));
+                self.lib.settings.choose_theme(kept.unwrap_or(if t.dark {
+                    theme::GRASSFIELD_LIGHT
+                } else {
+                    theme::GRASSFIELD_DARK
+                }));
+                self.dirty = true;
             }
         });
     }

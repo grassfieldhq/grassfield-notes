@@ -126,7 +126,7 @@ fn run(title: &str, ask: Ask, folder: Option<&Path>) -> Answer {
             Ask::Open { multiple, filter } => {
                 let mut f = FileFilter::new(&filter.0);
                 for ext in &filter.1 {
-                    f = f.glob(&format!("*.{ext}"));
+                    f = f.glob(&any_case_glob(ext));
                 }
                 SelectedFiles::open_file()
                     .title(title)
@@ -169,6 +169,20 @@ fn run(title: &str, ask: Ask, folder: Option<&Path>) -> Answer {
         Some(Err(ashpd::Error::Response(ResponseError::Cancelled))) => Answer::Cancelled,
         Some(Err(_)) | None => Answer::Unavailable,
     }
+}
+
+/// "*.[jJ][pP][gG]": portals compare names letter for letter, and cameras write "IMG_1.JPG".
+#[cfg(target_os = "linux")]
+fn any_case_glob(ext: &str) -> String {
+    let mut out = String::from("*.");
+    for c in ext.chars() {
+        if c.is_ascii_alphabetic() {
+            out.extend(['[', c.to_ascii_lowercase(), c.to_ascii_uppercase(), ']']);
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `fut`'s answer, or None when it takes longer than `limit`.

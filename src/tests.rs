@@ -2,6 +2,8 @@ use crate::markdown::{layout_job, MdStyle};
 use crate::model::*;
 use crate::theme;
 
+mod sync;
+
 #[test]
 fn tags_are_found_and_headings_ignored() {
     let t = parse_tags("# Titre\n\nTexte #idées et #travail/projets, pas #1 ni a#b\n```\n#code\n```");
@@ -19,11 +21,11 @@ fn title_and_preview() {
         pinned: false,
         archived: false,
         trashed: false,
+        state_modified: 0,
         attachments: vec![],
     };
     assert_eq!(n.title(), "Bonjour");
     assert_eq!(n.preview(), "ligne deux tâche");
-    assert!(n.has_open_todo());
     assert_eq!(n.todo_counts(), (0, 1));
 }
 
@@ -111,74 +113,26 @@ fn sync_file_roundtrip_and_merge() {
     assert_eq!(back.text, n.text);
     assert_eq!(back.pinned, n.pinned);
     // remote has a newer version of note 0 and a brand-new note; note 1 was deleted remotely
-    let mut remote = std::collections::BTreeMap::new();
+    let mut remote = crate::sync::Remote { exists: true, ..Default::default() };
     let mut newer = n.clone();
     newer.text.push_str("\nmodifié ailleurs");
     newer.modified += 100;
-    remote.insert(newer.id, newer.clone());
     let mut fresh = n.clone();
     fresh.id = 999;
-    remote.insert(999, fresh);
-    for other in lib.notes.iter().skip(2) {
-        remote.insert(other.id, other.clone());
+    let others = lib.notes.iter().skip(2).cloned();
+    for n in [newer, fresh].into_iter().chain(others) {
+        remote.notes.insert(n.id, (n, format!("{}-x.md", remote.notes.len())));
     }
-    let synced: std::collections::BTreeSet<u64> = lib.notes.iter().map(|n| n.id).collect();
-    let (ups, dels, fin) = crate::sync::merge(&lib.notes, &remote, &synced, true, now() + 10);
-    assert!(ups.iter().any(|u| u.id == n.id && u.text.ends_with("ailleurs")));
-    assert!(ups.iter().any(|u| u.id == 999));
-    assert_eq!(dels, vec![lib.notes[1].id]);
-    assert!(!fin.iter().any(|f| f.id == lib.notes[1].id));
-}
-
-/// Two "computers" (two data folders) syncing through a local bare git repository.
-#[test]
-fn sync_between_two_computers() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let base = std::env::temp_dir().join(format!("gf-sync-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
-    let remote = base.join("remote.git");
-    assert!(std::process::Command::new("git").args(["init", "-q", "--bare"]).arg(&remote).status().unwrap().success());
-    let settings = SyncSettings {
-        // a plain folder path works as a git remote on every system
-        repo_url: remote.display().to_string(),
-        branch: "main".into(),
-        ..Default::default()
-    };
-    let with_data = |name: &str| std::env::set_var("GRASSFIELD_DATA", base.join(name).join("library.json"));
-
-    // computer A pushes its sample notes
-    with_data("a");
-    let mut a = Library::sample();
-    let out = crate::sync::run(settings.clone(), a.notes.clone(), a.synced_ids.clone());
-    assert!(out.ok, "{}", out.message);
-    crate::sync::apply(&mut a, out.merge.unwrap());
-    assert_eq!(a.synced_ids.len(), a.notes.len());
-
-    // computer B starts empty and receives them
-    with_data("b");
-    let mut b = Library::default();
-    let out = crate::sync::run(settings.clone(), b.notes.clone(), b.synced_ids.clone());
-    assert!(out.ok, "{}", out.message);
-    crate::sync::apply(&mut b, out.merge.unwrap());
-    assert_eq!(b.notes.len(), a.notes.len());
-
-    // B edits a note and adds one; A gets both
-    let first = b.notes[0].id;
-    b.get_mut(first).unwrap().text.push_str("\nAjouté sur B");
-    b.get_mut(first).unwrap().modified += 50;
-    b.new_note("# Note de B".into());
-    let out = crate::sync::run(settings.clone(), b.notes.clone(), b.synced_ids.clone());
-    assert!(out.ok, "{}", out.message);
-    crate::sync::apply(&mut b, out.merge.unwrap());
-
-    with_data("a");
-    let out = crate::sync::run(settings.clone(), a.notes.clone(), a.synced_ids.clone());
-    assert!(out.ok, "{}", out.message);
-    crate::sync::apply(&mut a, out.merge.unwrap());
-    assert!(a.get(first).unwrap().text.ends_with("Ajouté sur B"));
-    assert!(a.notes.iter().any(|n| n.title() == "Note de B"));
-    std::env::remove_var("GRASSFIELD_DATA");
+    let mut mine = lib.clone();
+    mine.settings.sync.repo_url = "r".into();
+    mine.synced_with = mine.settings.sync.target();
+    mine.synced_ids = lib.notes.iter().map(|n| n.id).collect();
+    mine.settings.sync.last_sync = now() + 10;
+    let plan = crate::sync::merge(&crate::sync::Input::of(&mine, crate::sync::Mass::Ask), &remote, &|_, _, _| None);
+    assert!(plan.upserts.iter().any(|u| u.id == n.id && u.text.ends_with("ailleurs")));
+    assert!(plan.upserts.iter().any(|u| u.id == 999));
+    assert_eq!(plan.deletes, vec![lib.notes[1].id]);
+    assert!(!plan.notes.contains_key(&lib.notes[1].id));
 }
 
 #[test]
@@ -187,16 +141,93 @@ fn text_is_read_from_images_and_pdfs() {
     let lib = Library::sample();
     let dir = std::env::temp_dir().join(format!("gf-ocr-test-{}", std::process::id()));
     let n = &lib.notes[1]; // "Idées de jardin"
+    let read = |f| {
+        let p = crate::export::export_note(n, f, &dir).unwrap();
+        match crate::attach::read_text(&p) {
+            crate::attach::Reading::Text(t) => t.to_lowercase(),
+            other => panic!("{other:?}"),
+        }
+    };
     if tools.pdf {
-        let p = crate::export::export_note(n, crate::export::Format::Pdf, &dir).unwrap();
-        let t = crate::attach::read_text(&p);
+        let t = read(crate::export::Format::Pdf);
         assert!(t.contains("jardin"), "pdf text: {t}");
     }
     if tools.ocr {
-        let p = crate::export::export_note(n, crate::export::Format::Jpg, &dir).unwrap();
-        let t = crate::attach::read_text(&p).to_lowercase();
+        let t = read(crate::export::Format::Jpg);
         assert!(t.contains("printemps") || t.contains("prairie"), "ocr text: {t}");
     }
+    if tools.ocr && tools.pdf {
+        // a scanned document: a PDF that only holds a picture of its page
+        let pics = dir.join("scan");
+        std::fs::create_dir_all(&pics).unwrap();
+        let text = "# Facture\n\nLa boulangerie du village";
+        crate::export::export_note_at(&note(text), crate::export::Format::Jpg, &pics.join("page.jpg"), &pics).unwrap();
+        let pdf = pics.join("scan.pdf");
+        crate::export::export_note_at(&note("![](page.jpg)"), crate::export::Format::Pdf, &pdf, &pics).unwrap();
+        match crate::attach::read_text(&pdf) {
+            crate::attach::Reading::Text(t) => assert!(t.contains("boulangerie"), "scan text: {t}"),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn note(text: &str) -> Note {
+    let mut lib = Library::default();
+    let id = lib.new_note(text.into());
+    lib.get(id).unwrap().clone()
+}
+
+/// Styles, links, lists, code and pictures arrive in the documents, which stay well formed
+/// whatever the text holds.
+#[test]
+fn documents_keep_what_the_note_shows() {
+    use crate::export::{self, Format};
+    let dir = std::env::temp_dir().join(format!("gf-documents-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    image::RgbImage::from_pixel(40, 20, image::Rgb([200, 40, 40])).save(dir.join("ma photo.png")).unwrap();
+    let text = "# E=mc2\n\nDu **gras**, du *penché* et un [lien](https://ex.org/?a=1&b=2)\u{c}\u{1}\n1. un\n    - [x] fait\n\n```\nif a:\n    b\n```\n![](ma photo.png)\n";
+    let n = note(text);
+    let write = |f: Format| {
+        let p = export::export_note_at(&n, f, &dir.join(format!("n.{}", f.ext())), &dir).unwrap();
+        std::fs::read(p).unwrap()
+    };
+    let has = |bytes: &[u8], what: &str| {
+        assert!(bytes.windows(what.len()).any(|w| w == what.as_bytes()), "{what}");
+    };
+    let word = write(Format::Docx);
+    for what in
+        ["<w:b/>", "<w:i/>", "<w:hyperlink r:id=", "a=1&amp;b=2", "word/media/image1.png", "    b", "w:left=\"720\""]
+    {
+        has(&word, what);
+    }
+    let rtf = write(Format::Rtf);
+    for what in ["{\\b gras}", "HYPERLINK \"https://ex.org/?a=1&b=2\"", "\\pngblip", "\\li720"] {
+        has(&rtf, what);
+    }
+    let epub = write(Format::Epub);
+    for what in ["<strong>gras</strong>", "<ol><li value=\"1\">un<ul>", "OEBPS/images/img0.png"] {
+        has(&epub, what);
+    }
+    // characters that XML forbids would make the document unreadable
+    for bytes in [&word, &epub] {
+        assert!(!bytes.windows(2).any(|w| w == b"\x0c<" || w == b"\x01<"));
+    }
+    assert_eq!(
+        export::txt(text),
+        "E=mc2\n\nDu gras, du penché et un lien (https://ex.org/?a=1&b=2)\u{c}\u{1}\n1. un\n    [x] fait\n\nif a:\n    b\n[Image : ma photo.png]\n"
+    );
+    // a TextBundle has the pictures of a note that is only a file
+    let bundle = export::export_note_at(&n, Format::TextBundle, &dir.join("n.textbundle"), &dir).unwrap();
+    assert!(bundle.join("assets/ma photo.png").is_file());
+    let kept = std::fs::read_to_string(bundle.join("text.markdown")).unwrap();
+    let shown = kept.lines().find_map(image_ref).unwrap();
+    assert!(crate::safefs::confine(&bundle, shown).is_some(), "{shown}");
+    // it is replaced as a whole, and never replaces something else
+    export::export_note_at(&n, Format::TextBundle, &bundle, &dir).unwrap();
+    std::fs::create_dir_all(dir.join("a moi")).unwrap();
+    assert!(export::export_note_at(&n, Format::TextBundle, &dir.join("a moi"), &dir).is_err());
+    assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with('.')));
 }
 
 #[test]
@@ -210,6 +241,72 @@ fn translations_are_complete_and_fill_placeholders() {
     // old libraries (no language saved) stay French
     let s: Settings = serde_json::from_str("{\"theme\":0,\"font_size\":16.0,\"line_width\":720.0,\"line_spacing\":1.0,\"sort\":\"Modified\",\"show_previews\":true,\"editor_font\":\"Sans\",\"dim_markup\":true,\"sidebar_width\":230.0}").unwrap();
     assert_eq!(s.language, Some(Lang::Fr));
+}
+
+/// Every text of the interface has its translations: a new one without them would stay in
+/// French for everybody.
+#[test]
+fn every_text_of_the_interface_is_translated() {
+    fn sources(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            let name = e.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                sources(&p, out);
+            } else if name.ends_with(".rs") && !name.starts_with("i18n") && name != "tests.rs" {
+                out.push(std::fs::read_to_string(p).unwrap());
+            }
+        }
+    }
+    /// The value of the string literal at the start of `s`.
+    fn literal(s: &str) -> Option<String> {
+        let mut chars = s.trim_start().strip_prefix('"')?.chars().peekable();
+        let mut out = String::new();
+        loop {
+            match chars.next()? {
+                '"' => return Some(out),
+                '\\' => match chars.next()? {
+                    'n' => out.push('\n'),
+                    '\n' => while chars.next_if(|c| c.is_whitespace()).is_some() {},
+                    c => out.push(c),
+                },
+                c => out.push(c),
+            }
+        }
+    }
+    let mut files = Vec::new();
+    sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    let (mut seen, mut missing) = (0, std::collections::BTreeSet::new());
+    for s in &files {
+        for call in ["tr(", "trf("] {
+            for (at, _) in s.match_indices(call) {
+                if s[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                    continue; // the end of another name
+                }
+                if let Some(text) = literal(&s[at + call.len()..]) {
+                    seen += 1;
+                    if !crate::i18n::known(&text) {
+                        missing.insert(text);
+                    }
+                }
+            }
+        }
+        // (`trn(n, "one", "several", …)`)
+        for (at, _) in s.match_indices("trn(") {
+            let mut rest = &s[at..];
+            for _ in 0..2 {
+                let Some((_, next)) = rest.split_once('"') else { break };
+                let Some(text) = literal(&format!("\"{next}")) else { break };
+                if !crate::i18n::known(&text) {
+                    missing.insert(text);
+                }
+                seen += 1;
+                rest = next.split_once('"').map_or("", |(_, r)| r);
+            }
+        }
+    }
+    assert!(seen > 400, "the sources were read ({seen})");
+    assert!(missing.is_empty(), "{missing:#?}");
 }
 
 #[test]
@@ -316,6 +413,7 @@ fn note_ids_never_overflow_or_repeat() {
         pinned: false,
         archived: false,
         trashed: false,
+        state_modified: 0,
         attachments: vec![],
     });
     lib.next_id = u64::MAX;
@@ -387,7 +485,9 @@ fn sync_never_follows_links_from_a_hostile_repository() {
     std::fs::write(Library::attachment_dir(mine).join("a.png"), "picture").unwrap();
     lib.get_mut(mine).unwrap().attachments.push(Attachment { name: "a.png".into(), text: String::new(), read: true });
     let settings = SyncSettings { repo_url: remote.display().to_string(), branch: "main".into(), ..Default::default() };
-    let out = crate::sync::run(settings.clone(), lib.notes.clone(), lib.synced_ids.clone());
+    lib.settings.sync = settings;
+    let send = |lib: &Library| crate::sync::run(crate::sync::Input::of(lib, crate::sync::Mass::Ask));
+    let out = send(&lib);
     assert!(out.ok, "{}", out.message);
     crate::sync::apply(&mut lib, out.merge.unwrap());
 
@@ -409,7 +509,7 @@ fn sync_never_follows_links_from_a_hostile_repository() {
     git_in(&work, &["add", "-A"]);
     git_in(&work, &["commit", "-q", "-m", "evil 2"]);
     git_in(&work, &["push", "-q", remote.to_str().unwrap(), "HEAD:refs/heads/main"]);
-    let out = crate::sync::run(settings, lib.notes.clone(), lib.synced_ids.clone());
+    let out = send(&lib);
     assert!(out.ok, "{}", out.message);
     assert_eq!(
         std::fs::read_to_string(home.join("outside/keep/file")).unwrap(),
@@ -443,18 +543,20 @@ fn links_already_in_the_local_copy_are_refused() {
     // a folder link on the way
     symlink(&outside, repo.join("attachments/3/sub")).unwrap();
     let remote = crate::sync::read_remote(&repo);
-    assert_eq!(remote.keys().copied().collect::<Vec<_>>(), vec![3]);
+    assert_eq!(remote.notes.keys().copied().collect::<Vec<_>>(), vec![3]);
 
     std::env::set_var("GRASSFIELD_DATA", base.join("data").join("library.json"));
-    let notes: Vec<_> = remote.into_values().collect();
-    crate::sync::bring_in_attachments(&repo, &notes);
+    let input = crate::sync::Input::of(&Library::default(), crate::sync::Mass::Ask);
+    let plan = crate::sync::merge(&input, &remote, &|_, _, _| Some(1));
+    assert!(plan.take.contains(&(3, "p.png".to_string())));
+    crate::sync::bring_in_attachments(&repo, &plan.take);
     assert!(!Library::attachment_dir(3).join("p.png").exists(), "a linked attachment was copied");
 
     // writing never goes through a linked "notes" folder or README
     std::fs::remove_dir_all(repo.join("notes")).unwrap();
     symlink(&outside, repo.join("notes")).unwrap();
     symlink(outside.join("note.md"), repo.join("README.md")).unwrap();
-    crate::sync::write_repo(&repo, &notes, &[]).unwrap();
+    crate::sync::write_repo(&repo, &plan, &remote, &input).unwrap();
     assert!(safefs_is_real_dir(&repo.join("notes")));
     assert_eq!(std::fs::read_to_string(outside.join("note.md")).unwrap(), note_file(42, "[]", "outside"));
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 2);
@@ -547,7 +649,7 @@ fn pictures_never_leave_the_document_folder() {
         .save_with_format(doc.join(quoted), image::ImageFormat::Png)
         .unwrap();
     let text = format!("# T\n![](ok.png)\n![](../secret.png)\n![](pipe.png)\n![]({quoted})\n");
-    let html = crate::markdown::to_html("T", &text, Some(&doc));
+    let html = crate::export::to_html("T", &text, Some(&doc));
     assert_eq!(html.matches("data:image/png;base64,").count(), 2);
     assert!(!html.contains("\" onerror=\""), "attribute not escaped");
     assert!(html.contains("q&quot; onerror=&quot;x.png"));
@@ -574,25 +676,72 @@ fn an_export_keeps_the_chosen_name() {
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep me");
 }
 
+/// The libraries written by each version open whole: the notes, their documents and states,
+/// the settings, and what the sync remembers.
+#[test]
+fn libraries_of_every_version_open_whole() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-versions-{}", std::process::id()));
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    for (version, json) in [
+        ("1.0.0", include_str!("tests/libraries/1.0.0.json")),
+        ("1.1.0", include_str!("tests/libraries/1.1.0.json")),
+        ("before 1.2.0", include_str!("tests/libraries/unreleased.json")),
+    ] {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, json).unwrap();
+        let Loaded::Ready(mut lib) = Library::load() else { panic!("{version}: not read") };
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), json, "{version}: written by reading it");
+        // everything the file says is still said once it is saved again
+        lib.save().unwrap();
+        let was: serde_json::Value = serde_json::from_str(json).unwrap();
+        let is: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        fn kept(was: &serde_json::Value, is: &serde_json::Value, at: &str) {
+            match was {
+                serde_json::Value::Object(o) => o.iter().for_each(|(k, v)| kept(v, &is[k], &format!("{at}.{k}"))),
+                serde_json::Value::Array(a) => {
+                    assert_eq!(a.len(), is.as_array().map_or(0, Vec::len), "{at}");
+                    a.iter().enumerate().for_each(|(k, v)| kept(v, &is[k], &format!("{at}[{k}]")));
+                }
+                _ => assert_eq!(was, is, "{at}"),
+            }
+        }
+        kept(&was, &is, version);
+        assert!(lib.notes.iter().any(|n| n.pinned) && lib.notes.iter().any(|n| n.trashed), "{version}");
+        assert!(lib.notes.iter().any(|n| n.text.contains("Loyer **250**") && n.tags().contains("essai/été")));
+        assert_eq!(lib.notes.iter().map(|n| n.attachments.len()).sum::<usize>(), 1, "{version}");
+        // what the sync remembers is about the repository it was synced with
+        assert!(!lib.synced_ids.is_empty() && lib.synced_with == lib.settings.sync.target(), "{version}");
+        // and a note can be written in it, without touching the others
+        let count = lib.notes.len();
+        let id = lib.new_note("# Nouvelle".into());
+        assert!(lib.notes.iter().filter(|n| n.id == id).count() == 1 && lib.notes.len() == count + 1);
+    }
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A library that is there and cannot be read is never written over: it is put aside whole,
 /// and its notes come back from it and from the copy of the day before.
 #[test]
 fn an_unreadable_library_is_never_written_over() {
-    use crate::rescue::{self, Start};
+    use crate::rescue;
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("gf-rescue-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let path = dir.join("library.json");
     std::env::set_var("GRASSFIELD_DATA", &path);
-    assert!(matches!(rescue::open(), Start::Empty));
+    assert!(matches!(Library::load(), Loaded::Missing));
     let mut lib = Library::sample();
     for n in 0..200 {
         lib.new_note(format!("# Note {n}\nété"));
     }
     lib.save().unwrap();
     let whole = lib.notes.len();
-    // (reading it whole keeps one copy a day)
-    assert!(matches!(rescue::open(), Start::Library(l) if l.notes.len() == whole));
+    // (saving it keeps one copy a day)
+    assert!(matches!(Library::load(), Loaded::Ready(l) if l.notes.len() == whole));
     let copies = || std::fs::read_dir(dir.join("copies")).unwrap().flatten().count();
     assert_eq!(copies(), 1);
     // one wrong byte, a file cut short, a file of zeros: said, and the file stays as it is
@@ -602,25 +751,25 @@ fn an_unreadable_library_is_never_written_over() {
     wrong[at] = 0xff;
     for bad in [wrong, good[..good.len() / 3].to_vec(), vec![0; 4096], Vec::new()] {
         std::fs::write(&path, &bad).unwrap();
-        let Start::Damaged(d) = rescue::open() else { panic!("read as a good library") };
+        let Loaded::Unreadable(d) = Library::load() else { panic!("read as a good library") };
         assert_eq!((d.present, d.count()), (true, whole));
         assert_eq!(std::fs::read(&path).unwrap(), bad, "the damaged file was touched");
         // the answer: put aside, then the notes found are saved
-        let aside = rescue::set_aside().unwrap();
+        let aside = Library::set_unreadable_aside().unwrap();
         d.found.unwrap().save().unwrap();
         assert_eq!(std::fs::read(&aside).unwrap(), bad);
-        assert!(matches!(rescue::open(), Start::Library(l) if l.notes.len() == whole));
+        assert!(matches!(Library::load(), Loaded::Ready(l) if l.notes.len() == whole));
     }
     // a folder in its place, or no right to read: not "no library" either
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    assert!(matches!(rescue::open(), Start::Damaged(d) if d.present && d.count() == whole));
+    assert!(matches!(Library::load(), Loaded::Unreadable(d) if d.present && d.count() == whole));
     std::fs::remove_dir(&path).unwrap();
     // the file gone while its copies are there: said too
-    assert!(matches!(rescue::open(), Start::Damaged(d) if !d.present && d.count() == whole));
+    assert!(matches!(Library::load(), Loaded::Unreadable(d) if !d.present && d.count() == whole));
     // a new notebook all the same: the last copy gets a name of its own
     let held = rescue::hold_last_copy().unwrap();
-    assert!(held.exists() && copies() == 0 && matches!(rescue::open(), Start::Empty));
+    assert!(held.exists() && copies() == 0 && matches!(Library::load(), Loaded::Missing));
     // three days are kept, no more
     for day in 1..=6 {
         std::fs::write(dir.join(format!("copies/library-2020-01-0{day}.json")), "{}").unwrap();
@@ -632,63 +781,6 @@ fn an_unreadable_library_is_never_written_over() {
     );
     std::env::remove_var("GRASSFIELD_DATA");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A note of the repository that cannot be read is not a deleted note, and what somebody put
-/// in the repository by hand is not removed.
-#[test]
-fn an_unreadable_note_of_the_repository_is_deleted_nowhere() {
-    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let base = std::env::temp_dir().join(format!("gf-sync-unread-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
-    let remote = base.join("remote.git");
-    let git = |dir: &std::path::Path, args: &[&str]| {
-        let who = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
-        let out = std::process::Command::new("git").current_dir(dir).args(who).args(args).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        String::from_utf8_lossy(&out.stdout).to_string()
-    };
-    git(&base, &["init", "-q", "--bare", "remote.git"]);
-    let settings = SyncSettings { repo_url: remote.display().to_string(), branch: "main".into(), ..Default::default() };
-    std::env::set_var("GRASSFIELD_DATA", base.join("a").join("library.json"));
-    let mut a = Library::sample();
-    let sync = |lib: &mut Library| {
-        lib.settings.sync.last_sync = now();
-        let out = crate::sync::run(settings.clone(), lib.notes.clone(), lib.synced_ids.clone());
-        assert!(out.ok, "{}", out.message);
-        crate::sync::apply(lib, out.merge.unwrap());
-        out.message
-    };
-    sync(&mut a);
-    let count = a.notes.len();
-    // somebody breaks a note on the server, writes their own presentation, and adds a file
-    git(&base, &["clone", "-q", "-b", "main", "remote.git", "hand"]);
-    let hand = base.join("hand");
-    let first = std::fs::read_dir(hand.join("notes")).unwrap().flatten().next().unwrap().path();
-    std::fs::write(&first, "sans en-tête").unwrap();
-    std::fs::write(hand.join("notes/idee.md"), "# Une idée").unwrap();
-    std::fs::write(hand.join("README.md"), "Mon dépôt").unwrap();
-    git(&hand, &["add", "-A"]);
-    git(&hand, &["commit", "-q", "-m", "x"]);
-    git(&hand, &["push", "-q"]);
-    // no note is lost here, and the files are all still there
-    let said = sync(&mut a);
-    assert_eq!(a.notes.len(), count, "{said}");
-    sync(&mut a);
-    assert_eq!(a.notes.len(), count);
-    git(&hand, &["pull", "-q"]);
-    let names: Vec<String> = std::fs::read_dir(hand.join("notes"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().to_string())
-        .collect();
-    assert_eq!(names.iter().filter(|n| n.ends_with(".unreadable.md")).count(), 1, "{names:?}");
-    assert_eq!(names.len(), count + 2, "{names:?}");
-    assert_eq!(std::fs::read_to_string(hand.join("notes/idee.md")).unwrap(), "# Une idée");
-    assert_eq!(std::fs::read_to_string(hand.join("README.md")).unwrap(), "Mon dépôt");
-    std::env::remove_var("GRASSFIELD_DATA");
-    let _ = std::fs::remove_dir_all(&base);
 }
 
 /// "elodie" finds "Élodie", and "Élodie" finds "elodie".
@@ -714,21 +806,21 @@ fn the_search_heeds_neither_accents_nor_capitals() {
 #[test]
 fn tables_are_exported_as_tables() {
     let text = "# Budget\n\n| Poste | Montant |\n|---|--:|\n| Loyer **cher** | 250 |\n| Eau & gaz | 40 |\n\nFin";
-    let html = crate::markdown::to_html("T", text, None);
+    let here = std::path::Path::new(".");
+    let html = crate::export::to_html("T", text, None);
     assert!(html.contains("<th>Poste</th><th style=\"text-align:right\">Montant</th>"), "{html}");
     assert!(html.contains("<td>Loyer <strong>cher</strong></td><td style=\"text-align:right\">250</td>"));
     assert!(html.contains("<td>Eau &amp; gaz</td>") && !html.contains("|"));
-    let docx = String::from_utf8_lossy(&crate::export::docx("T", text).unwrap()).to_string();
+    let docx = String::from_utf8_lossy(&crate::export::docx(text, here)).to_string();
     assert_eq!((docx.matches("<w:tr>").count(), docx.matches("<w:tc>").count()), (3, 6));
-    assert!(docx.contains("Loyer cher") && !docx.contains("| "));
-    let rtf = crate::export::rtf(text);
+    assert!(docx.contains(">Loyer </w:t>") && docx.contains(">cher</w:t>") && !docx.contains("| "));
+    let rtf = crate::export::rtf(text, here);
     assert_eq!(
         (rtf.matches("\\row\n").count(), rtf.matches("\\cell").count() - rtf.matches("\\cellx").count()),
         (3, 6)
     );
-    let epub =
-        String::from_utf8_lossy(&crate::export::epub("T", text, 1, std::path::Path::new(".")).unwrap()).to_string();
-    assert!(epub.contains("<td>Loyer cher</td>"));
+    let epub = String::from_utf8_lossy(&crate::export::epub("T", text, 1, here).unwrap()).to_string();
+    assert!(epub.contains("<td>Loyer <strong>cher</strong></td>"));
     let dir = std::env::temp_dir().join(format!("gf-tables-{}", std::process::id()));
     let note = crate::model::Note {
         id: 1,
@@ -738,6 +830,7 @@ fn tables_are_exported_as_tables() {
         pinned: false,
         archived: false,
         trashed: false,
+        state_modified: 0,
         attachments: vec![],
     };
     let txt = crate::export::export_note(&note, crate::export::Format::Txt, &dir).unwrap();
@@ -745,7 +838,7 @@ fn tables_are_exported_as_tables() {
     assert!(txt.contains("Loyer cher      250\n") && !txt.contains('|'), "{txt}");
     let pdf = crate::export::export_note(&note, crate::export::Format::Pdf, &dir).unwrap();
     if crate::attach::tools().pdf {
-        let read = crate::attach::read_text(&pdf);
+        let crate::attach::Reading::Text(read) = crate::attach::read_text(&pdf) else { panic!("not read") };
         assert!(read.contains("Loyer cher") && !read.contains('|'), "{read}");
     }
     let _ = std::fs::remove_dir_all(&dir);

@@ -24,15 +24,15 @@ Write in Markdown and see it styled as you type, organise notes with `#tags`, dr
 - **Focus mode** hides the side columns.
 
 ### Organising
-- **Tags** anywhere in the text (`#ideas`, nested `#work/projects`), shown as a tree in the sidebar. Tags can be renamed or removed across all notes in one go.
+- **Tags** anywhere in the text (`#ideas`, nested `#work/projects`), shown as a tree in the sidebar. Tags can be renamed, merged or removed across all notes in one go.
 - Smart sections: **Pinned**, **To-do** (notes with open tasks), **Today**, **Untagged**, **Archive** and **Trash**.
 - **Search** by words or `#tag`, without minding accents or capitals (`elodie` finds *Élodie*), including the text found inside scanned images and PDFs.
 - Sort by date modified, date created or title.
 
 ### Pictures, sketches and documents
 - **Sketches**: draw with a pen, pencil, highlighter, ruler or eraser, in any colour and thickness, with undo/redo. Sketches sit inline in the note and stay editable.
-- **Images inline**: dropped or attached images appear inside the text. Double-click one to **crop, rotate or resize** it.
-- **Document scanning**: add photos, scans or PDFs to a note. Their text is read in the background (OCR with [Tesseract](https://github.com/tesseract-ocr/tesseract), PDFs with `pdftotext`), so search finds them.
+- **Images inline**: dropped or attached images appear inside the text. Double-click one to **crop, rotate or resize** it; the original is kept. PNG, JPEG, WebP, GIF, BMP and TIFF are supported.
+- **Document scanning**: add photos, scans or PDFs to a note. Their text is read in the background (OCR with [Tesseract](https://github.com/tesseract-ocr/tesseract), PDFs with `pdftotext`, scanned PDFs with both), so search finds them.
 
 ### Standalone Markdown files
 - Open **any `.md` file** on your computer without importing it: drag it onto the window, press `Ctrl+O`, pass it on the command line (`grassfield-notes README.md`), or make Grassfield Notes your default app for `.md` files (Linux: *Settings → Data and documents*).
@@ -41,10 +41,10 @@ Write in Markdown and see it styled as you type, organise notes with `#tags`, dr
 - *Add to my notes* copies the file, and its pictures, into your notebook.
 
 ### Export
-Export one note, a list or everything to **TXT, Markdown, TextBundle, RTF, PDF, JPG, HTML, DOCX and ePub**. PDF, JPG, HTML, ePub and TextBundle include your pictures. PDF output embeds fonts, so accents and symbols print correctly. **Print** a note with `Ctrl+P`: it goes to the system's Print panel.
+Export one note, a list or everything to **TXT, Markdown, TextBundle, RTF, PDF, JPG, HTML, DOCX and ePub**. PDF, JPG, HTML, DOCX, RTF, ePub and TextBundle include your pictures. PDF output embeds fonts, so accents and symbols print correctly. **Print** a note with `Ctrl+P`: it goes to the system's Print panel.
 
 ### Sync with GitHub
-Keep your notes in **your own private GitHub repository** (or any git remote). Each note is a plain Markdown file, so your notebook stays readable and portable. When a note changes on two computers, the newest edit wins. Sync runs in the background, on demand or automatically every 10 minutes.
+Keep your notes in **your own private GitHub repository** (or any git remote). Each note is a plain Markdown file, so your notebook stays readable and portable. When a note changes on two computers, the newest edit wins and the other version is kept as a separate note. A note erased on one computer goes to the trash of the others. Sync runs in the background, on demand or automatically every 10 minutes.
 
 ### Make it yours
 - **30 themes**: Grassfield light and dark, which follow your desktop's appearance (the default), and 28 others; **16 app icons**.
@@ -99,7 +99,7 @@ These are only needed for some features. The app tells you in *Settings → Data
 |---|---|---|---|---|
 | GitHub sync | `git` | `git` | `git` | `git` |
 | Text inside images | `tesseract` + language data | `tesseract-ocr tesseract-ocr-eng` (`-fra`, `-deu`, …) | `tesseract tesseract-data-eng` | `tesseract tesseract-lang` |
-| Text inside PDFs | `pdftotext` | `poppler-utils` | `poppler` | `poppler` |
+| Text inside PDFs | `pdftotext`, `pdftoppm` | `poppler-utils` | `poppler` | `poppler` |
 
 On **Windows**, install [Git for Windows](https://git-scm.com/download/win), Tesseract (for example from the [UB Mannheim builds](https://github.com/UB-Mannheim/tesseract/wiki)) and Poppler (`winget install oschwartz10612.Poppler`, or Scoop/Chocolatey), and make sure they are on your `PATH`.
 
@@ -124,6 +124,7 @@ On **Windows**, install [Git for Windows](https://git-scm.com/download/win), Tes
 | `Ctrl+Shift+I` | Note info |
 | `Ctrl+Shift+P` | Pin the note |
 | `Ctrl+Shift+E` | Export the note as Markdown |
+| `Ctrl+Delete` | Put the note in the trash |
 | `Ctrl+,` | Settings (`Esc` closes them) |
 
 On macOS, `Cmd` replaces `Ctrl`.
@@ -149,7 +150,7 @@ The folder holds `library.json` (notes and settings), `attachments/` (pictures, 
 
 Open, attach and export use your desktop's own Open and Save panels (through the XDG desktop portal on Linux). Without a portal, a built-in chooser is used and exports go to `~/Documents/Grassfield Notes/`.
 
-Only one window edits the notebook at a time. A second window opens read-only and passes added files over to the first one.
+Only one window edits the notebook at a time. A second window opens read-only, passes added files over to the first one, and takes over when the first one is closed.
 
 ---
 
