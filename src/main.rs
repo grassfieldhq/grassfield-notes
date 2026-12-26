@@ -11,6 +11,7 @@ mod i18n;
 mod icons;
 mod inline;
 mod markdown;
+#[cfg(target_os = "linux")]
 mod menubar;
 mod model;
 mod platform;
