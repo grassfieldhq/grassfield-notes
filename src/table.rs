@@ -18,8 +18,8 @@ pub enum Align {
     Right,
 }
 
-/// A table, its cells as written (their own Markdown kept). Every row has as many cells as
-/// there are columns.
+/// A table, its cells as written (their own Markdown kept). Every row has at least as many
+/// cells as there are columns; the ones past them are in no column, and `at` leaves them out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub align: Vec<Align>,
@@ -122,8 +122,17 @@ fn rule(line: &str) -> Option<Vec<Align>> {
         .collect()
 }
 
-/// The table whose head is `lines[i]`, and how many lines it takes.
+/// The table whose head is `lines[i]`, as it is shown, and how many lines it takes.
 pub fn at(lines: &[&str], i: usize) -> Option<(Table, usize)> {
+    let (mut table, n) = whole(lines, i)?;
+    let columns = table.align.len();
+    table.rows.iter_mut().for_each(|r| r.truncate(columns));
+    Some((table, n))
+}
+
+/// The same with every cell that was written, the ones past the last column too: a table is
+/// written again from this, or what stands there would be erased.
+fn whole(lines: &[&str], i: usize) -> Option<(Table, usize)> {
     if !lines.get(i)?.contains('|') {
         return None;
     }
@@ -139,7 +148,7 @@ pub fn at(lines: &[&str], i: usize) -> Option<(Table, usize)> {
             break;
         }
         let Some(mut r) = row(l) else { break };
-        r.resize(align.len(), String::new());
+        r.resize(r.len().max(align.len()), String::new());
         rows.push(r);
     }
     let n = rows.len() + 1;
@@ -164,6 +173,9 @@ impl Table {
                 out.push_str("| ");
                 out.push_str(&pad(cell, *align, *w));
                 out.push(' ');
+            }
+            for cell in row.iter().skip(self.align.len()) {
+                out.push_str(&format!("| {cell} "));
             }
             out.push_str("|\n");
             if n == 0 {
@@ -236,12 +248,9 @@ fn around(text: &str, at: usize) -> Option<(Range<usize>, Table, usize, usize)> 
     let lines: Vec<&str> = text.split('\n').collect();
     let mut i = 0;
     let mut start = 0;
-    let mut fence = false;
+    let mut fences = Fences::default();
     while i <= line_of {
-        if lines[i].trim_start().starts_with("```") {
-            fence = !fence;
-        }
-        let found = if fence { None } else { self::at(&lines, i) };
+        let found = if fences.feed(lines[i]) == LineKind::Text { whole(&lines, i) } else { None };
         let n = found.as_ref().map_or(1, |(_, n)| *n);
         let bytes: usize = lines[i..i + n].iter().map(|l| l.len() + 1).sum();
         if let (Some((table, _)), true) = (found, line_of < i + n) {
@@ -380,7 +389,44 @@ mod tests {
         assert!(tab(&text, 0, false).is_none() && tab(&text, caret(&text, "fin"), false).is_none());
         assert!(tab(&text, caret(&text, "Poste"), true).is_none());
         // in a code block, Tab is a tab
-        assert!(tab(&format!("```\n{RENT}\n```"), 8, false).is_none());
+        for (open, close) in [("```", "```"), ("~~~", "~~~"), ("````md\n```", "````")] {
+            let code = format!("{open}\n{RENT}\n{close}\n\n{RENT}");
+            assert!(tab(&code, caret(&code, "Loyer"), false).is_none(), "{open}");
+            let after = code[..code.rfind("Loyer").unwrap()].chars().count();
+            assert!(tab(&code, after, false).is_some_and(|e| code[..e.range.start].ends_with("\n\n")), "{open}");
+        }
+    }
+
+    /// Tab writes the whole table again: every word that was in its lines is still there,
+    /// past the last column too, however often it is pressed.
+    #[test]
+    fn the_tab_key_erases_no_text() {
+        let text =
+            "| a | b |\n|---|---|\n| 1 | 2 | trois | `4|5` |\n| 6 |\n| 7 | 8 | | neuf\nun | mot | de plus\n\nfin";
+        let rows = |t: &str| -> Vec<Vec<String>> {
+            let lines: Vec<&str> = t.lines().collect();
+            whole(&lines, 0).unwrap().0.rows
+        };
+        for back in [false, true] {
+            let (mut now, mut at) = (text.to_string(), text.find('2').unwrap());
+            for _ in 0..5 {
+                let e = tab(&now, at, back).unwrap();
+                now.replace_range(e.range, &e.insert);
+                at = e.select.0;
+                assert_eq!(rows(&now)[..5], rows(text)[..], "{now}");
+                assert!(now.ends_with("|\n\nfin"), "{now}");
+                if at == 2 {
+                    break;
+                }
+            }
+        }
+        assert_eq!(rows(text)[1], ["1", "2", "trois", "`4|5`"]);
+        assert_eq!(rows(text)[3], ["7", "8", "", "neuf"]);
+        // on screen and in the exports, the columns are those of the head
+        assert!(read(text).unwrap().0.rows.iter().all(|r| r.len() == 2));
+        // from a cell past the last column too
+        let e = tab(text, text.find("trois").unwrap(), false).unwrap();
+        assert!(e.insert.contains("| 1   | 2   | trois | `4|5` |\n| 6   |     |\n"), "{}", e.insert);
     }
 
     #[test]
