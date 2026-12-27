@@ -48,6 +48,7 @@ Fixes for the audit of the whole app of December 2026.
 - Windows: *Open .md files with Grassfield Notes* registers the app in *Open with*.
 - macOS: shortcuts are shown with ⌘.
 - `--version` and `--write-icon <file.png>` command-line options.
+- Every download carries the notices of the libraries built into the app (`THIRD-PARTY-NOTICES.txt`, written by `tools/notices.py`).
 
 ### Changed
 - **The window takes Grassfield's form.** Two new themes, Grassfield light and Grassfield dark, are the default: they follow the desktop's appearance, and in a Grassfield session its accent colour and contrast (XDG Settings portal). A library still on the first theme, the former default, follows too; a theme you chose is kept. The 28 other themes stay in *Settings → Appearance*.
