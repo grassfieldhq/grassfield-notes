@@ -70,13 +70,14 @@ Fixes for the audit of the whole app of December 2026.
 - The light/dark button returns to the theme you had chosen, and the width of the sidebar is kept.
 - Windows and macOS: the app starts in the system's language, and the file chooser reaches the other disks.
 - `Ctrl+Shift+Z` redoes in sketches. The list of shortcuts is complete.
-- The libraries the app is built from are up to date (`ashpd` 0.14, `dirs` 7, `keyring-core` 1.1). Your notes stay in the same folder.
+- The libraries the app is built from are up to date (`egui` 0.38, `ashpd` 0.14, `dirs` 7, `keyring-core` 1.1). Your notes stay in the same folder.
 
 ### Fixed
 - Opening links, attachments, images and folders did nothing on every system. They now open with the system's default app.
 - Windows: running git, tesseract or pdftotext no longer flashes a console window.
 - Markdown files with Windows line endings keep them when saved.
 - Fonts are found in the standard macOS and Windows font folders, including per-user fonts.
+- The background of highlighted words, tags and code is no longer lower than its text, and the line under a link is right below its words.
 - macOS: the extra `-psn_…` launch argument is no longer mistaken for a file to open.
 
 ### Security
