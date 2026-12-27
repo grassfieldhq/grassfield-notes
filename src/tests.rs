@@ -368,6 +368,52 @@ fn exports_include_pictures() {
     std::env::remove_var("GRASSFIELD_DATA");
 }
 
+/// Links that lead neither to the web nor to a file beside the note.
+pub(crate) const ODD_LINKS: [&str; 13] = [
+    "javascript:x",
+    "JavaScript:x",
+    "<javascript:x>",
+    "java\tscript:x",
+    "java\rscript:x",
+    "\u{1}javascript:x",
+    "java\u{1}script:x",
+    "java\u{7f}script:x",
+    "java\u{ffff}script:x",
+    "java script:x/y",
+    "data:text/html,x",
+    "réunion:x",
+    "p\u{1}.html",
+];
+
+#[test]
+fn odd_links_are_exported_as_text() {
+    use crate::export::{export_note_at, Format};
+    let out = std::env::temp_dir().join(format!("gf-odd-links-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut lib = Library::default();
+    let id = lib.new_note(String::new());
+    // each format, and what a link looks like in its file
+    for (format, mark) in [
+        (Format::Html, "<a href="),
+        (Format::Epub, "<a href=\"http"),
+        (Format::Docx, "<w:hyperlink"),
+        (Format::Rtf, "HYPERLINK"),
+        (Format::Pdf, "/URI"),
+    ] {
+        let mut links = |target: &str| {
+            lib.get_mut(id).unwrap().text = format!("[x]({target})");
+            let path = out.join("note");
+            export_note_at(lib.get(id).unwrap(), format, &path, &out).unwrap();
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(mark)
+        };
+        assert!(links("https://ex.org"), "{mark}");
+        for l in ODD_LINKS {
+            assert!(!links(l), "{mark} {l:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 /// Tests that point GRASSFIELD_DATA somewhere take turns.
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 

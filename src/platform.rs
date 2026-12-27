@@ -65,6 +65,13 @@ pub fn has_scheme(target: &str) -> bool {
     }
 }
 
+/// A link to a file beside a page: no control character, and no ":" in its first part
+/// (before "/", "?" or "#").
+pub fn is_local_link(target: &str) -> bool {
+    let first = target.split(['/', '?', '#']).next().unwrap_or("");
+    !first.contains(':') && !target.contains(char::is_control)
+}
+
 #[cfg(target_os = "windows")]
 fn opener(target: &str) -> Command {
     // explorer.exe handles web addresses, files and folders, and never opens a console window

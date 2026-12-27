@@ -1469,6 +1469,9 @@ mod tests {
         assert_eq!(link_action(&base, "mailto:a@b.c"), LinkAction::Ask(OpenRequest::Link("mailto:a@b.c".into())));
         assert_eq!(link_action(&base, "javascript:alert(1)"), LinkAction::Unsupported);
         assert_eq!(link_action(&base, "file:///etc/passwd"), LinkAction::Unsupported);
+        for l in crate::tests::ODD_LINKS {
+            assert!(matches!(link_action(&base, l), LinkAction::Unsupported | LinkAction::Nothing), "{l:?}");
+        }
         assert_eq!(link_action(&base, "#titre"), LinkAction::Nothing);
         assert_eq!(link_action(&base, "absent.md"), LinkAction::Nothing);
         // a picture name with other content, a picture content with another name, a script
