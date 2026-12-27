@@ -23,7 +23,7 @@ path = "src/main.rs"
 # back to a clipboard private to this process: nothing copied here reaches another app, and nothing copied elsewhere
 # can be pasted here.
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11", "wayland", "clipboard", "accesskit"] }
-egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
