@@ -1261,6 +1261,10 @@ fn link_action(base: &Path, target: &str) -> LinkAction {
         return LinkAction::Unsupported;
     }
     let path_part = target.split('#').next().unwrap_or("");
+    let decoded = crate::inline::percent_decode(path_part);
+    if crate::platform::names_a_computer(&decoded) {
+        return LinkAction::Unsupported;
+    }
     if let Some(p) = crate::safefs::confine(base, path_part) {
         if is_markdown(&p) && p.is_file() {
             return LinkAction::OpenHere(p);
@@ -1270,7 +1274,6 @@ fn link_action(base: &Path, target: &str) -> LinkAction {
         }
     }
     // anything else (absolute, "..", another type) is named to the user before it opens
-    let decoded = crate::inline::percent_decode(path_part);
     let p = if Path::new(&decoded).is_absolute() { PathBuf::from(&decoded) } else { base.join(&decoded) };
     if p.exists() {
         LinkAction::Ask(OpenRequest::File(p))
@@ -1471,6 +1474,9 @@ mod tests {
         assert_eq!(link_action(&base, "file:///etc/passwd"), LinkAction::Unsupported);
         for l in crate::tests::ODD_LINKS {
             assert!(matches!(link_action(&base, l), LinkAction::Unsupported | LinkAction::Nothing), "{l:?}");
+        }
+        for l in ["//ex.org/a.md", "\\\\ex\\a.md", "/\\ex/a", "%2F%2Fex/a", "%5C%5Cex/a"] {
+            assert_eq!(link_action(&base, l), LinkAction::Unsupported, "{l:?}");
         }
         assert_eq!(link_action(&base, "#titre"), LinkAction::Nothing);
         assert_eq!(link_action(&base, "absent.md"), LinkAction::Nothing);

@@ -65,11 +65,18 @@ pub fn has_scheme(target: &str) -> bool {
     }
 }
 
-/// A link to a file beside a page: no control character, and no ":" in its first part
-/// (before "/", "?" or "#").
+/// A link to a file beside a page: no control character, no ":" in its first part (before
+/// "/", "?" or "#"), and not another computer's name.
 pub fn is_local_link(target: &str) -> bool {
     let first = target.split(['/', '?', '#']).next().unwrap_or("");
-    !first.contains(':') && !target.contains(char::is_control)
+    !first.contains(':') && !target.contains(char::is_control) && !names_a_computer(target)
+}
+
+/// Two slashes first, of either kind: what follows is the name of a computer.
+pub fn names_a_computer(target: &str) -> bool {
+    let mut first = target.trim_start().chars();
+    let mut slash = || matches!(first.next(), Some('/' | '\\'));
+    slash() && slash()
 }
 
 #[cfg(target_os = "windows")]
