@@ -378,6 +378,7 @@ pub fn plain_job(text: &str, style: &MdStyle, wrap_width: f32) -> LayoutJob {
     job.wrap.max_width = wrap_width;
     job.sections.push(LayoutSection {
         leading_space: 0.0,
+        wrap_indent: 0.0,
         byte_range: ByteIndex(0)..ByteIndex(text.len()),
         format: style.format(Flags::default()),
     });
@@ -539,6 +540,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
         }
         job.sections.push(LayoutSection {
             leading_space: 0.0,
+            wrap_indent: 0.0,
             byte_range: ByteIndex(start)..ByteIndex(end),
             format: formats[idx].clone(),
         });
@@ -566,6 +568,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
                 if room > 0.0 && start < end {
                     job.sections.push(LayoutSection {
                         leading_space: room,
+                        wrap_indent: 0.0,
                         byte_range: ByteIndex(offset + start)..ByteIndex(offset + end),
                         format: style.format(f),
                     });
@@ -598,6 +601,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
             };
             job.sections.push(LayoutSection {
                 leading_space: 0.0,
+                wrap_indent: 0.0,
                 byte_range: ByteIndex(offset)..ByteIndex(offset + raw.len()),
                 format,
             });
@@ -634,6 +638,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
         // empty text still needs a format for the cursor height
         job.sections.push(LayoutSection {
             leading_space: 0.0,
+            wrap_indent: 0.0,
             byte_range: ByteIndex(0)..ByteIndex(0),
             format: style.format(Flags::default()),
         });

@@ -26,7 +26,7 @@ pub(super) struct Output {
 
 /// Display size of a picture: as wide as the text at most, never taller than 420.
 pub(super) fn pic_size(tex: &egui::TextureHandle, w: f32) -> Vec2 {
-    let s = tex.size_vec2();
+    let s = tex.resolution_vec2();
     let mut dw = s.x.min(w);
     let mut dh = dw * s.y / s.x;
     if dh > 420.0 {

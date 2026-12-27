@@ -50,7 +50,7 @@ impl GrassApp {
                             let preview =
                                 Rect::from_min_size(r.min + Vec2::new(6.0, 6.0), Vec2::new(r.width() - 12.0, 64.0));
                             if let Some(tex) = self.thumbs.get(&ctx, id, a) {
-                                let sz = tex.size_vec2();
+                                let sz = tex.resolution_vec2();
                                 let k = (preview.width() / sz.x).min(preview.height() / sz.y);
                                 let ir = Rect::from_center_size(preview.center(), sz * k);
                                 p.image(
