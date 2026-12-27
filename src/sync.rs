@@ -884,12 +884,22 @@ fn library_file(id: u64, name: &str) -> Option<PathBuf> {
     safefs::open_regular(&p, Links::Refuse).ok().map(|_| p)
 }
 
-/// Bring the documents taken from the repository into the library.
-pub(crate) fn bring_in_attachments(dir: &Path, take: &BTreeSet<(u64, String)>) {
+/// Bring the documents taken from the repository into the library, but for those that are no
+/// longer what they were (`before`) when the two sides were compared: a sketch drawn again
+/// since then stays, and the next sync sends it.
+pub(crate) fn bring_in_attachments(
+    dir: &Path,
+    take: &BTreeSet<(u64, String)>,
+    before: &HashMap<(bool, u64, String), Option<u64>>,
+) {
     let Ok(root) = dir.canonicalize() else { return };
     for (id, name) in take {
         let sid = id.to_string();
         if repo_file(&root, dir, &["attachments", &sid, name]).is_none() {
+            continue;
+        }
+        let print = library_file(*id, name).and_then(|p| file_print(&p));
+        if before.get(&(true, *id, name.clone())).is_some_and(|was| *was != print) {
             continue;
         }
         let dst = Library::attachment_dir(*id);
@@ -1199,7 +1209,7 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
         })?;
     }
     // only now that the repository has everything does the library change
-    bring_in_attachments(dir, &plan.take);
+    bring_in_attachments(dir, &plan.take, &prints.borrow());
 
     let received = plan.upserts.len() - plan.copies.len();
     let mut message = trf(

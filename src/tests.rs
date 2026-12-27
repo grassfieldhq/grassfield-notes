@@ -595,7 +595,7 @@ fn links_already_in_the_local_copy_are_refused() {
     let input = crate::sync::Input::of(&Library::default(), crate::sync::Mass::Ask);
     let plan = crate::sync::merge(&input, &remote, &|_, _, _| Some(1));
     assert!(plan.take.contains(&(3, "p.png".to_string())));
-    crate::sync::bring_in_attachments(&repo, &plan.take);
+    crate::sync::bring_in_attachments(&repo, &plan.take, &Default::default());
     assert!(!Library::attachment_dir(3).join("p.png").exists(), "a linked attachment was copied");
 
     // writing never goes through a linked "notes" folder or README

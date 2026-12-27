@@ -347,6 +347,38 @@ fn a_full_trash_does_not_hide_the_notes_that_are_gone() {
     assert_eq!(b.try_sync(Mass::Ask).ask, Some(3));
 }
 
+/// A picture redrawn here while the one of the repository was on its way is kept, and sent
+/// by the next sync.
+#[cfg(unix)]
+#[test]
+fn a_picture_redrawn_during_a_sync_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("redrawn");
+    let (mut a, mut b, ids) = two(&w, &["# Un", "# Deux"]);
+    a.picture(ids[0], "s.png", "dessin");
+    a.sync();
+    b.sync();
+    b.picture(ids[0], "s.png", "dessin de B");
+    b.edit(ids[0], "# Un\nde B");
+    b.sync();
+    // the repository runs this while A sends its notes, after they were compared
+    a.here();
+    let here = Library::attachment_dir(ids[0]).join("s.png");
+    let hook = w.base.join("remote/hooks/post-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\nprintf redessiné > '{}'\nrm \"$0\"\n", here.display())).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    a.edit(ids[1], "# Deux\nde A");
+    a.sync();
+    assert!(!hook.exists(), "the sync sent something");
+    assert_eq!(a.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
+    assert!(a.text(ids[0]).contains("de B"));
+    a.sync();
+    b.sync();
+    assert_eq!(a.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
+    assert_eq!(b.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
+}
+
 #[test]
 fn documents_are_added_and_removed_on_both_sides() {
     let w = World::new("documents");
