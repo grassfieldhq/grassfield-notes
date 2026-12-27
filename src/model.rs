@@ -536,7 +536,7 @@ pub struct Library {
     /// unless they are restored.
     #[serde(default)]
     pub sync_erased: BTreeSet<u64>,
-    /// Notes erased for good that the daily copies may still hold (see `save`).
+    /// Notes erased for good whose documents, or a daily copy, may still be there (see `save`).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub erasing: BTreeSet<u64>,
     /// Empty pictures (and scanned PDFs) were read again since their reader is installed.
@@ -665,18 +665,14 @@ impl Library {
         Ok(to)
     }
 
-    /// Delete the notes for good, with their documents. They leave the daily copies too, at
-    /// the next save.
+    /// Delete the notes for good. Their documents go at the next save, once the library is
+    /// written without them, and they leave the daily copies too.
     pub fn erase(&mut self, gone: impl Fn(&Note) -> bool) -> usize {
         let before = self.notes.len();
         let erasing = &mut self.erasing;
         self.notes.retain(|n| {
             if gone(n) {
                 erasing.insert(n.id);
-                let dir = Self::attachment_dir(n.id);
-                if crate::safefs::is_real_dir(&dir) {
-                    let _ = std::fs::remove_dir_all(dir);
-                }
                 return false;
             }
             true
@@ -749,13 +745,20 @@ impl Library {
         }
     }
 
-    /// Save the notes. Those erased for good then leave the daily copies: a copy that cannot
-    /// be written again (a full disk) stays as it is, and is tried at each save until it can.
+    /// Save the notes. Only then do the documents of those erased for good go, and do they
+    /// leave the daily copies: a copy that cannot be written again (a full disk) stays as it
+    /// is, and is tried at each save until it can.
     pub fn save(&mut self) -> std::io::Result<()> {
         // (a note erased here may have come back from another computer, where it was changed)
         let here: BTreeSet<u64> = self.notes.iter().map(|n| n.id).collect();
         self.erasing.retain(|id| !here.contains(id));
         self.write()?;
+        for id in &self.erasing {
+            let dir = Self::attachment_dir(*id);
+            if crate::safefs::is_real_dir(&dir) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
         if !self.erasing.is_empty() && crate::rescue::forget(&self.erasing) {
             self.erasing.clear();
             // (the list alone changes: the next save would do as well)

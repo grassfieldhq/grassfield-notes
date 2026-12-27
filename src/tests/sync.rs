@@ -294,6 +294,116 @@ fn many_notes_erased_at_once_are_confirmed_first() {
     assert_eq!(b.lib.notes.iter().filter(|n| n.trashed).count(), 3);
 }
 
+/// The repository was emptied and the answer is to keep the notes: those of the trash too.
+#[test]
+fn notes_of_the_trash_are_kept_and_sent_again() {
+    let w = World::new("trash-kept");
+    let (mut a, _, ids) = two(&w, &["# 1", "# 2", "# 3", "# 4"]);
+    a.picture(ids[0], "p.png", "photo");
+    for id in &ids[..3] {
+        a.lib.get_mut(*id).unwrap().set_state(|n| n.trashed = true);
+    }
+    a.sync();
+    a.lib.save().unwrap();
+    w.by_hand(|dir| {
+        std::fs::remove_dir_all(dir.join("notes")).unwrap();
+        std::fs::remove_dir_all(dir.join("attachments")).unwrap();
+    });
+    // one note is shown and three are in the trash: the question is about the four
+    let out = a.try_sync(Mass::Ask);
+    assert_eq!((out.ok, out.ask), (false, Some(4)), "{}", out.message);
+    assert!(out.message.contains("4 notes sur 4") || out.message.contains("4 notes out of 4"), "{}", out.message);
+    let out = a.try_sync(Mass::Refuse);
+    assert!(out.ok, "{}", out.message);
+    a.lib.save().unwrap();
+    let whole =
+        |lib: &Library| ids.iter().enumerate().all(|(k, id)| lib.get(*id).is_some_and(|n| n.trashed == (k < 3)));
+    assert!(whole(&a.lib) && a.lib.erasing.is_empty());
+    assert_eq!(a.picture_content(ids[0], "p.png").as_deref(), Some("photo"));
+    // in the daily copy too
+    let copy = std::fs::read_dir(a.data.with_file_name("copies")).unwrap().flatten().next().unwrap();
+    assert!(ids.iter().all(|id| Library::parse(&std::fs::read(copy.path()).unwrap()).unwrap().get(*id).is_some()));
+    // and in the repository
+    let mut c = w.computer("c", Library::default());
+    c.sync();
+    assert!(whole(&c.lib));
+    assert_eq!(c.picture_content(ids[0], "p.png").as_deref(), Some("photo"));
+}
+
+/// Many notes gone from the repository are asked about however full the trash is.
+#[test]
+fn a_full_trash_does_not_hide_the_notes_that_are_gone() {
+    let w = World::new("trash-full");
+    let texts: Vec<String> = (1..=12).map(|n| format!("# {n}")).collect();
+    let (mut a, mut b, ids) = two(&w, &texts.iter().map(String::as_str).collect::<Vec<_>>());
+    for id in &ids[4..] {
+        a.lib.get_mut(*id).unwrap().set_state(|n| n.trashed = true);
+    }
+    a.sync();
+    b.sync();
+    a.here();
+    a.lib.erase(|n| ids[..3].contains(&n.id));
+    a.sync();
+    assert_eq!(b.try_sync(Mass::Ask).ask, Some(3));
+}
+
+/// "Put them in the trash" erases none of those that are there already, nor sends them back.
+#[test]
+fn notes_put_in_the_trash_after_the_question_stay_there() {
+    let w = World::new("trash-accepted");
+    let (mut a, _, ids) = two(&w, &["# 1", "# 2", "# 3", "# 4"]);
+    a.lib.get_mut(ids[0]).unwrap().set_state(|n| n.trashed = true);
+    a.sync();
+    w.by_hand(|dir| std::fs::remove_dir_all(dir.join("notes")).unwrap());
+    assert_eq!(a.try_sync(Mass::Ask).ask, Some(4));
+    assert!(a.try_sync(Mass::Accept).ok);
+    a.sync();
+    assert!(ids.iter().all(|id| a.lib.get(*id).is_some_and(|n| n.trashed)));
+    assert!(a.lib.erasing.is_empty());
+    let mut c = w.computer("c", Library::default());
+    c.sync();
+    assert!(ids.iter().all(|id| c.lib.get(*id).is_none()));
+}
+
+/// A picture redrawn here while the one of the repository was on its way is kept, and sent
+/// by the next sync, with the new date that a sketch gives to its note or without.
+#[cfg(unix)]
+#[test]
+fn a_picture_redrawn_during_a_sync_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    for dated in [false, true] {
+        let w = World::new("redrawn");
+        let (mut a, mut b, ids) = two(&w, &["# Un", "# Deux"]);
+        a.picture(ids[0], "s.png", "dessin");
+        a.sync();
+        b.sync();
+        b.picture(ids[0], "s.png", "dessin de B");
+        b.edit(ids[0], "# Un\nde B");
+        b.sync();
+        // the repository runs this while A sends its notes, after they were compared
+        a.here();
+        let here = Library::attachment_dir(ids[0]).join("s.png");
+        let hook = w.base.join("remote/hooks/post-receive");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\nprintf redessiné > '{}'\nrm \"$0\"\n", here.display())).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        a.edit(ids[1], "# Deux\nde A");
+        let out = run(Input::of(&a.lib, Mass::Ask));
+        assert!(!hook.exists(), "the sync sent something");
+        if dated {
+            a.lib.get_mut(ids[0]).unwrap().modified += 5;
+        }
+        apply(&mut a.lib, out.merge.unwrap());
+        assert_eq!(a.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
+        a.sync();
+        b.sync();
+        for c in [&a, &b] {
+            assert!(c.text(ids[0]).contains("de B"), "{dated}");
+            assert_eq!(c.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"), "{dated}");
+        }
+    }
+}
+
 #[test]
 fn documents_are_added_and_removed_on_both_sides() {
     let w = World::new("documents");

@@ -837,8 +837,8 @@ mod tests {
         assert_eq!(runs[1].text, "    b();");
         assert_eq!(runs[1].face, MONO);
         assert!(runs.iter().any(|r| r.text == "gras" && r.face == BOLD));
-        // an emoji is drawn with a font that has it
-        let smile = runs.iter().find(|r| r.text == "😀").expect("the emoji is there");
+        // an emoji is drawn with a font that has it (the text's own, DejaVu Sans, on some computers: no run of its own)
+        let smile = runs.iter().find(|r| r.text.contains('😀')).expect("the emoji is there");
         assert_ne!(Fonts::load().unwrap().faces[smile.face].font.glyph_id('😀').0, 0);
     }
 

@@ -89,6 +89,8 @@ pub struct Merge {
     pub upserts: Vec<Note>,
     /// Notes erased on the other side.
     pub deletes: Vec<u64>,
+    /// The person was asked about them, and said to put them in the trash.
+    to_trash: bool,
     /// Documents that came from the repository: (note, file name).
     taken: BTreeSet<(u64, String)>,
     synced_ids: BTreeSet<u64>,
@@ -729,7 +731,8 @@ pub(crate) fn merge(inp: &Input, remote: &Remote, file: &dyn Fn(Side, u64, &str)
                 (Some(x), Some(y)) if x == y => false,
                 (Some(x), Some(_)) if Some(x) == was => true,
                 (Some(_), Some(y)) if Some(y) == was => false,
-                _ => theirs,
+                // both changed it: the last change of the note wins, whoever wrote its text
+                _ => r.modified > l.modified,
             };
             if take {
                 plan.take.insert((*id, a.name.clone()));
@@ -758,7 +761,7 @@ pub(crate) fn merge(inp: &Input, remote: &Remote, file: &dyn Fn(Side, u64, &str)
                 None => l.modified > last_sync,
             };
             let restored = l.state_modified > last_sync && !l.trashed;
-            if !edited && !restored && !(inp.mass == Mass::Refuse && !l.trashed) {
+            if !edited && !restored && inp.mass != Mass::Refuse {
                 plan.deletes.push(l.id); // erased on the other side
                 continue;
             }
@@ -884,12 +887,22 @@ fn library_file(id: u64, name: &str) -> Option<PathBuf> {
     safefs::open_regular(&p, Links::Refuse).ok().map(|_| p)
 }
 
-/// Bring the documents taken from the repository into the library.
-pub(crate) fn bring_in_attachments(dir: &Path, take: &BTreeSet<(u64, String)>) {
+/// Bring the documents taken from the repository into the library, but for those that are no
+/// longer what they were (`before`) when the two sides were compared: a sketch drawn again
+/// since then stays, and the next sync sends it.
+pub(crate) fn bring_in_attachments(
+    dir: &Path,
+    take: &BTreeSet<(u64, String)>,
+    before: &HashMap<(bool, u64, String), Option<u64>>,
+) {
     let Ok(root) = dir.canonicalize() else { return };
     for (id, name) in take {
         let sid = id.to_string();
         if repo_file(&root, dir, &["attachments", &sid, name]).is_none() {
+            continue;
+        }
+        let print = library_file(*id, name).and_then(|p| file_print(&p));
+        if before.get(&(true, *id, name.clone())).is_some_and(|was| *was != print) {
             continue;
         }
         let dst = Library::attachment_dir(*id);
@@ -1155,16 +1168,20 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
     };
     let plan = merge(inp, &remote, &file);
 
-    // many notes at once may well be an accident on the other side: ask first
+    // many notes at once may well be an accident on the other side: ask first. Those of the
+    // trash count too, without a full trash hiding that many of the others are gone
     let shown = |id: &u64| inp.notes.iter().any(|n| n.id == *id && !n.trashed);
     let gone = plan.deletes.iter().filter(|id| shown(id)).count();
     let known = inp.synced_ids.iter().filter(|id| shown(id)).count();
-    if inp.mass == Mass::Ask && gone >= 3 && gone * 2 >= known {
+    let all_gone = plan.deletes.len();
+    let all_known = inp.notes.iter().filter(|n| inp.synced_ids.contains(&n.id)).count();
+    let many = |gone: usize, known: usize| gone >= 3 && gone * 2 >= known;
+    if inp.mass == Mass::Ask && (many(gone, known) || many(all_gone, all_known)) {
         let message = crate::i18n::trf(
             "Synchronisation en pause : {n} notes sur {all} ne sont plus dans le dépôt.",
-            &[("n", &gone), ("all", &known)],
+            &[("n", &all_gone), ("all", &all_known)],
         );
-        return Ok(Outcome { message, ask: Some(gone), ..Default::default() });
+        return Ok(Outcome { message, ask: Some(all_gone), ..Default::default() });
     }
 
     let aside = write_repo(dir, &plan, &remote, inp)
@@ -1195,7 +1212,7 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
         })?;
     }
     // only now that the repository has everything does the library change
-    bring_in_attachments(dir, &plan.take);
+    bring_in_attachments(dir, &plan.take, &prints.borrow());
 
     let received = plan.upserts.len() - plan.copies.len();
     let mut message = trf(
@@ -1245,6 +1262,7 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
         merge: Some(Merge {
             upserts: plan.upserts,
             deletes: plan.deletes,
+            to_trash: inp.mass == Mass::Accept,
             taken: plan.take,
             synced_ids,
             base: plan.base,
@@ -1320,8 +1338,10 @@ pub fn apply(lib: &mut Library, m: Merge) -> usize {
         if Some(&version(n)) != m.start.get(&d) {
             continue; // edited during the sync: it will be sent again
         }
-        if n.trashed {
+        if n.trashed && !m.to_trash {
             erase.insert(d); // already in the trash here: gone for good, as on the other side
+        } else if n.trashed {
+            lib.sync_erased.insert(d); // it stays there, and is not sent back
         } else {
             n.set_state(|n| {
                 n.trashed = true;

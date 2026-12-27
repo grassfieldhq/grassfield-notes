@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Notes are never lost
 Fixes for the audit of the whole app of December 2026.
-- A library that cannot be read (permissions, a damaged file, a newer version) is said on its own screen and left as it is. The screen says how many notes can be found again, and offers *Get my notes back*: every note that can be read in the file, and those of the last good copy. *Try again*, *Open the folder* and *Start a new notebook* are there too. A library file that has disappeared is said the same way, and the sample notes never replace it.
+- A library that cannot be read (permissions, a damaged file, a newer version) is said on its own screen and left as it is. The screen says how many notes can be found again, and offers *Get my notes back*: every note that can be read in the file, and those of the last good copy, which also gives back the text of a note with unreadable characters. *Try again*, *Open the folder* and *Start a new notebook* are there too. A library file that has disappeared is said the same way, and the sample notes never replace it.
 - A copy of the library is kept for each of the last three days you opened it (`copies/`). A note erased for good is taken out of them too.
 - A failed save stays marked as unsaved, is tried again, and a banner says why. Closing the window asks first.
 - A second window shows your real notes, read-only, follows what the first one saves, and takes over when it is closed. The lock belongs to the system, so nothing blocks the app after a crash.
@@ -24,13 +24,14 @@ Fixes for the audit of the whole app of December 2026.
 - Pinned, archived and trashed states, and removed documents, reach the other computers.
 - A note that cannot be read in the repository is kept here. A note changed on two computers keeps the older text as a separate note. A note erased elsewhere goes to the trash.
 - Notes lost with a damaged library come back from the repository, instead of being erased there.
-- When half of your notes or more disappear from the repository, sync stops and asks.
+- When half of your notes or more disappear from the repository, sync stops and asks. The notes in the trash count too, and keeping the notes keeps them all, with their documents.
+- A picture or a sketch changed while a sync runs is kept, and the next sync sends it.
 - Files in the repository that are not from the app are left alone. The sample notes of a new computer are not added to a notebook that has notes.
 - Every git command has a time limit. Automatic syncs are silent when nothing changed.
 
 ### Exports
 - PDF and JPG: paragraphs of any length, page breaks between lines, bold, italic, links, nested lists, code in a fixed-width font, transparency, emoji and other scripts. A very long note becomes several JPG files.
-- Word and RTF include pictures, links and nested lists. HTML and ePub convert links, `[[note links]]`, `__bold__` and numbered lists.
+- Word and RTF include pictures, links and nested lists. HTML and ePub convert links, `[[note links]]`, `__bold__` and numbered lists. A link that leads neither to the web, nor to a mail address, nor to a file beside the page is written as text.
 - TXT keeps the text as written (`E=mc2`, web addresses, code).
 - A TextBundle of a standalone Markdown file includes its pictures.
 - A file is replaced only once the new one is complete, and exporting several notes says which ones failed.
@@ -61,7 +62,7 @@ Fixes for the audit of the whole app of December 2026.
 - WebP, GIF, BMP and TIFF pictures are shown, cropped and exported, and phone photos are turned the right way.
 - Pictures named like `photo (1).png` are shown in the text, on the full width of the column.
 - Scanned PDFs are read (with `pdftoppm` and Tesseract), and documents added before Tesseract was installed are read once it is.
-- Duplicating a note copies its documents. Emptying the trash erases them.
+- Duplicating a note copies its documents. Emptying the trash erases them, once the library is saved without the notes.
 - `_italic_`, `~~~` code blocks, addresses with parentheses, and `Ctrl+click` on `[text](address)` work in notes.
 - Tags: `#section` in a link and boxes in a code block no longer count; the tree is in the right order; invalid names are refused.
 - Markdown files: closing a tab in the background keeps the one on screen, mixed line endings are kept, encoded links such as `caf%C3%A9.md` open.

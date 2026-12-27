@@ -368,6 +368,56 @@ fn exports_include_pictures() {
     std::env::remove_var("GRASSFIELD_DATA");
 }
 
+/// Links that lead neither to the web nor to a file beside the note.
+pub(crate) const ODD_LINKS: [&str; 17] = [
+    "javascript:x",
+    "JavaScript:x",
+    "<javascript:x>",
+    "java\tscript:x",
+    "java\rscript:x",
+    "\u{1}javascript:x",
+    "java\u{1}script:x",
+    "java\u{7f}script:x",
+    "java\u{ffff}script:x",
+    "java script:x/y",
+    "data:text/html,x",
+    "réunion:x",
+    "p\u{1}.html",
+    "//ex.org/p.html",
+    "/\\ex.org/p.html",
+    "/\u{ffff}/ex.org/p.html",
+    "\\\\ex\\p.html",
+];
+
+#[test]
+fn odd_links_are_exported_as_text() {
+    use crate::export::{export_note_at, Format};
+    let out = std::env::temp_dir().join(format!("gf-odd-links-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let mut lib = Library::default();
+    let id = lib.new_note(String::new());
+    // each format, and what a link looks like in its file
+    for (format, mark) in [
+        (Format::Html, "<a href="),
+        (Format::Epub, "<a href=\"http"),
+        (Format::Docx, "<w:hyperlink"),
+        (Format::Rtf, "HYPERLINK"),
+        (Format::Pdf, "/URI"),
+    ] {
+        let mut links = |target: &str| {
+            lib.get_mut(id).unwrap().text = format!("[x]({target})");
+            let path = out.join("note");
+            export_note_at(lib.get(id).unwrap(), format, &path, &out).unwrap();
+            String::from_utf8_lossy(&std::fs::read(path).unwrap()).contains(mark)
+        };
+        assert!(links("https://ex.org"), "{mark}");
+        for l in ODD_LINKS {
+            assert!(!links(l), "{mark} {l:?}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 /// Tests that point GRASSFIELD_DATA somewhere take turns.
 pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -549,7 +599,7 @@ fn links_already_in_the_local_copy_are_refused() {
     let input = crate::sync::Input::of(&Library::default(), crate::sync::Mass::Ask);
     let plan = crate::sync::merge(&input, &remote, &|_, _, _| Some(1));
     assert!(plan.take.contains(&(3, "p.png".to_string())));
-    crate::sync::bring_in_attachments(&repo, &plan.take);
+    crate::sync::bring_in_attachments(&repo, &plan.take, &Default::default());
     assert!(!Library::attachment_dir(3).join("p.png").exists(), "a linked attachment was copied");
 
     // writing never goes through a linked "notes" folder or README
@@ -836,6 +886,41 @@ fn the_notes_stay_in_the_same_folder() {
         var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share")))
     };
     assert_eq!(Library::data_path(), base.unwrap().join("grassfield-notes").join("library.json"));
+}
+
+/// The documents of a note erased for good go once the library is saved without it.
+#[test]
+fn documents_go_after_the_library_is_saved() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-erased-docs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    let mut lib = Library::default();
+    let ids = ["# Garder", "# Effacer"].map(|t| lib.new_note(t.into()));
+    let photo = ids.map(|id| Library::attachment_dir(id).join("photo.png"));
+    for p in &photo {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "photo").unwrap();
+    }
+    lib.save().unwrap();
+    // a save that fails (a folder stands where the file goes): nothing is lost
+    let json = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(path.join("plein")).unwrap();
+    assert_eq!(lib.erase(|n| n.id == ids[1]), 1);
+    assert!(lib.save().is_err());
+    assert!(photo.iter().all(|p| p.exists()));
+    std::fs::remove_dir_all(&path).unwrap();
+    std::fs::write(&path, json).unwrap();
+    let Loaded::Ready(again) = Library::load() else { panic!("not read") };
+    assert!(again.get(ids[1]).is_some());
+    // saved: its documents go, and only they do
+    lib.save().unwrap();
+    assert!(photo[0].exists() && !photo[1].parent().unwrap().exists());
+    assert!(lib.erasing.is_empty());
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A note erased for good leaves the daily copies too, and they lose nothing else.

@@ -175,15 +175,18 @@ pub fn damaged(why: String, bytes: Option<&[u8]>) -> Damaged {
     Damaged { why, present: true, found, copy_of }
 }
 
-/// The notes of both, the one changed last when a note is in both. The settings are the
-/// file's when it had them.
+/// The notes of both, the one changed last when a note is in both (with the same date, the
+/// text that was read whole). The settings are the file's when it had them.
 fn join(file: Library, copy: Library) -> Library {
+    let unread = |text: &str| text.matches('\u{fffd}').count();
     let mut out = file;
     let file_erased = out.erasing.clone();
     // (a note erased for good may still be in a copy that could not be written again)
     for n in copy.notes.into_iter().filter(|n| !file_erased.contains(&n.id)) {
         match out.notes.iter_mut().find(|m| m.id == n.id) {
             Some(m) if n.modified > m.modified => *m = n,
+            // the same text, but for what could not be read of it in the file
+            Some(m) if n.modified == m.modified && unread(&m.text) > unread(&n.text) => m.text = n.text,
             Some(_) => {}
             None => out.notes.push(n),
         }
@@ -286,6 +289,20 @@ mod tests {
         let found = readable(&bytes).unwrap();
         assert_eq!((found.notes.len(), found.next_id, found.settings.font_size), (207, 207, 21.0));
         assert!(found.notes[0].text.contains('\u{fffd}') && found.notes[1].text.contains("Été"));
+        // the copy of the same day gives its text back; what changed since then stays
+        let mut found = found;
+        found.notes[0].set_state(|n| n.pinned = true);
+        let all = join(found.clone(), library(207));
+        assert!(all.notes[0].text == library(1).notes[0].text && all.notes[0].pinned);
+        // a text written after the copy is not replaced by an older one
+        found.notes[0].modified = 20;
+        assert!(join(found, library(207)).notes[0].text.contains('\u{fffd}'));
+        // nor one where the person wrote that character
+        let mut own = library(1);
+        own.notes[0].text = "\u{fffd} dans le fichier".into();
+        let mut copy = library(1);
+        copy.notes[0].text = "\u{fffd} dans la copie".into();
+        assert_eq!(join(own, copy).notes[0].text, "\u{fffd} dans le fichier");
     }
 
     #[test]

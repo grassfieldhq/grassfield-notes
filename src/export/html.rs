@@ -15,8 +15,8 @@ fn spans_html(list: &[Span], local_links: bool) -> String {
                 t = format!("<{tag}>{t}</{tag}>");
             }
         }
-        // a web address, or a file next to the page: never another scheme (javascript:…)
-        let local = s.link.as_deref().filter(|l| local_links && !crate::platform::has_scheme(l));
+        // a web or mail address, or a file beside the page; anything else is written as text
+        let local = s.link.as_deref().filter(|l| local_links && crate::platform::is_local_link(l));
         match web_link(s).or(local) {
             Some(l) => out.push_str(&format!("<a href=\"{}\">{t}</a>", xml(l))),
             None => out.push_str(&t),
@@ -223,5 +223,16 @@ mod tests {
         // a deeper item after a blank line stays inside the open list
         let h = body("- a\n\n    - b\n\ntexte", true, &mut |_| None);
         assert_eq!(h, "<ul><li>a<ul><li>b</li></ul>\n</li></ul>\n<p>texte</p>\n");
+    }
+
+    #[test]
+    fn a_link_of_a_page_leads_to_the_web_or_to_a_file_beside_it() {
+        let page = |link: &str| body(&format!("[x]({link})"), true, &mut |_| None);
+        for l in ["https://ex.org/a:b", "mailto:a@b.c", "p.html", "é t/10:30.html", "p?a:b", "#a:b", "a%3Ab"] {
+            assert_eq!(page(l), format!("<p><a href=\"{l}\">x</a></p>\n"));
+        }
+        for l in crate::tests::ODD_LINKS {
+            assert_eq!(page(l), "<p>x</p>\n", "{l:?}");
+        }
     }
 }
