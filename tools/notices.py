@@ -17,6 +17,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NAMES = ("license", "licence", "copying", "copyright", "notice", "unlicense", "ofl", "ufl")
+ASIDE = ("tests", "benches", "examples", "docs")  # never built into a program
 RULE = "=" * 78
 
 
@@ -43,10 +44,18 @@ def crates(targets):
                    for p in found), key=lambda p: p[:2])
 
 
+def is_notice(file):
+    """Named as a licence ("LICENSE-MIT", "emoji-icon-font-mit-license.txt"), or the text beside a font ("Hack-Regular.txt")."""
+    name = file.name.lower()
+    if file.suffix.lower() in (".rs", ".html", ".toml"):
+        return False
+    return (name.startswith(NAMES) or any(word in name for word in ("license", "licence", "notice"))
+            or (file.suffix == ".txt" and any(file.with_suffix(kind).is_file() for kind in (".ttf", ".otf"))))
+
+
 def texts(folder):
-    """The notice files of a crate, in its folder and the ones just below."""
-    files = [f for pattern in ("*", "*/*") for f in folder.glob(pattern)]
-    return sorted(f for f in files if f.is_file() and f.name.lower().startswith(NAMES) and f.suffix.lower() not in (".rs", ".html", ".toml"))
+    """The notice files of a crate: a part taken from elsewhere (a font, a table) may keep its own beside it."""
+    return sorted(f for f in folder.rglob("*") if f.relative_to(folder).parts[0] not in ASIDE and f.is_file() and is_notice(f))
 
 
 def notices(found):
