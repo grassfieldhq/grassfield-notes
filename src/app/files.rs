@@ -1073,6 +1073,7 @@ impl GrassApp {
             dim_markup: settings.dim_markup,
             spacing: settings.line_spacing,
             letter: markdown::letter_width(&ctx, settings.font_size),
+            code_height: markdown::code_height(&ctx, settings.font_size),
         };
         let mut open_pic: Option<String> = None;
         let mut clicked_box: Option<usize> = None;
