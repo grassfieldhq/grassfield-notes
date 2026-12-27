@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+- Every download carries the notices of the libraries built into the app (`THIRD-PARTY-NOTICES.txt`, written by `tools/notices.py`).
+
 ## [1.1.0] - 2026-12-27
 
 ### Notes are never lost
