@@ -884,6 +884,41 @@ fn the_notes_stay_in_the_same_folder() {
     assert_eq!(Library::data_path(), base.unwrap().join("grassfield-notes").join("library.json"));
 }
 
+/// The documents of a note erased for good go once the library is saved without it.
+#[test]
+fn documents_go_after_the_library_is_saved() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("gf-erased-docs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("library.json");
+    std::env::set_var("GRASSFIELD_DATA", &path);
+    let mut lib = Library::default();
+    let ids = ["# Garder", "# Effacer"].map(|t| lib.new_note(t.into()));
+    let photo = ids.map(|id| Library::attachment_dir(id).join("photo.png"));
+    for p in &photo {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "photo").unwrap();
+    }
+    lib.save().unwrap();
+    // a save that fails (a folder stands where the file goes): nothing is lost
+    let json = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(path.join("plein")).unwrap();
+    assert_eq!(lib.erase(|n| n.id == ids[1]), 1);
+    assert!(lib.save().is_err());
+    assert!(photo.iter().all(|p| p.exists()));
+    std::fs::remove_dir_all(&path).unwrap();
+    std::fs::write(&path, json).unwrap();
+    let Loaded::Ready(again) = Library::load() else { panic!("not read") };
+    assert!(again.get(ids[1]).is_some());
+    // saved: its documents go, and only they do
+    lib.save().unwrap();
+    assert!(photo[0].exists() && !photo[1].parent().unwrap().exists());
+    assert!(lib.erasing.is_empty());
+    std::env::remove_var("GRASSFIELD_DATA");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A note erased for good leaves the daily copies too, and they lose nothing else.
 #[test]
 fn a_note_erased_for_good_leaves_the_copies() {
