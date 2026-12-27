@@ -1,0 +1,164 @@
+{
+  "notes": [
+    {
+      "id": 28773217108624,
+      "text": "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l'ouvrir).\n\n#bienvenue",
+      "created": 1798325469,
+      "modified": 1798326069,
+      "pinned": true,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217108625,
+      "text": "# Idées de jardin\n\nCe printemps, essayer une prairie fleurie au fond du terrain.\n\n- Semer du trèfle et de la fétuque\n- Laisser une bande non tondue pour les insectes\n- Installer un petit banc près du noyer\n\n#maison/jardin #idées",
+      "created": 1798321869,
+      "modified": 1798322469,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": [
+        {
+          "name": "photo du banc (1).png",
+          "text": "Lu dans l’image : « banc »\nligne 2",
+          "read": true
+        },
+        {
+          "name": "bail.pdf",
+          "text": "",
+          "read": true
+        },
+        {
+          "name": "Croquis 1.png",
+          "text": "",
+          "read": true
+        }
+      ]
+    },
+    {
+      "id": 28773217108626,
+      "text": "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l'équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
+      "created": 1798318269,
+      "modified": 1798318869,
+      "pinned": false,
+      "archived": true,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217108627,
+      "text": "# Liste de courses\n\n- [ ] Pain complet\n- [ ] Tomates anciennes\n- [x] Café en grains\n- [ ] Fromage de chèvre\n- [ ] Basilic frais\n\n#maison",
+      "created": 1798239069,
+      "modified": 1798239669,
+      "pinned": false,
+      "archived": false,
+      "trashed": true,
+      "attachments": []
+    },
+    {
+      "id": 28773217108628,
+      "text": "# Extrait de code utile\n\nPour compter les lignes d'un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l'équipe.\n\n#travail/projets #code",
+      "created": 1798152669,
+      "modified": 1798153269,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217108629,
+      "text": "# Lectures de l'été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lectures/été",
+      "created": 1797893469,
+      "modified": 1798326069,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217109056,
+      "text": "# Budget\n\n| Poste | Montant |\n|---|--:|\n| Loyer **250** | 1 | une remarque |\n\n~~~\n| pas | un tableau |\n~~~\n\n#maison/budget",
+      "created": 1798326069,
+      "modified": 1798326069,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217109057,
+      "text": "Sans titre : tabulation\t, espaces à la fin   \n\n\n\r\nCRLF,  insécable, ​largeur nulle, é décomposé, 🌿👩‍👩‍👧, עברית, \"guillemets\", \\ et \u0001\n",
+      "created": 1798326069,
+      "modified": 1798326069,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217109058,
+      "text": "",
+      "created": 1798326069,
+      "modified": 1798326069,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 28773217109059,
+      "text": "# Longue\n\nUne phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. Une phrase assez longue pour peser. ",
+      "created": 1798326069,
+      "modified": 1798326069,
+      "pinned": true,
+      "archived": true,
+      "trashed": false,
+      "attachments": []
+    },
+    {
+      "id": 18446744073709551615,
+      "text": "# Venue d’ailleurs\n\n[[Idées de jardin]] #travail",
+      "created": 0,
+      "modified": 1700000000,
+      "pinned": false,
+      "archived": false,
+      "trashed": false,
+      "attachments": []
+    }
+  ],
+  "next_id": 28773217109059,
+  "settings": {
+    "theme": 11,
+    "font_size": 18.5,
+    "line_width": 680.0,
+    "line_spacing": 1.25,
+    "sort": "Created",
+    "show_previews": false,
+    "editor_font": "Mono",
+    "dim_markup": false,
+    "sidebar_width": 264.0,
+    "icon": 7,
+    "language": "De",
+    "sync": {
+      "repo_url": "https://example.org/exemple/notes.git",
+      "branch": "carnet",
+      "token_in_keyring": true,
+      "auto": true,
+      "last_sync": 1763900000
+    }
+  },
+  "expanded_tags": [
+    "maison",
+    "travail"
+  ],
+  "synced_ids": [
+    28773217108624,
+    28773217108625,
+    28773217108626,
+    28773217108627,
+    28773217108628,
+    28773217108629,
+    18446744073709551615
+  ]
+}

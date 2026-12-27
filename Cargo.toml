@@ -23,7 +23,7 @@ eframe = { version = "0.37", default-features = false, features = ["glow", "defa
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-dirs = "6"
+dirs = "7"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 ab_glyph = "0.2"
@@ -39,8 +39,9 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 # the system's Open, Save and Print panels and its look (XDG desktop portal), on the same D-Bus stack
-ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "print", "settings"] }
-# the app's menus in the desktop's menu bar (already built for ashpd: same version and features)
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "file_chooser", "print", "settings"] }
+# the app's menus in the desktop's menu bar (version 5 is the one the keyring and the screen reader support build;
+# ashpd brings its own, 6)
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 async-io = "2"
 futures-lite = "2"
