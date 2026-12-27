@@ -347,36 +347,61 @@ fn a_full_trash_does_not_hide_the_notes_that_are_gone() {
     assert_eq!(b.try_sync(Mass::Ask).ask, Some(3));
 }
 
+/// "Put them in the trash" erases none of those that are there already, nor sends them back.
+#[test]
+fn notes_put_in_the_trash_after_the_question_stay_there() {
+    let w = World::new("trash-accepted");
+    let (mut a, _, ids) = two(&w, &["# 1", "# 2", "# 3", "# 4"]);
+    a.lib.get_mut(ids[0]).unwrap().set_state(|n| n.trashed = true);
+    a.sync();
+    w.by_hand(|dir| std::fs::remove_dir_all(dir.join("notes")).unwrap());
+    assert_eq!(a.try_sync(Mass::Ask).ask, Some(4));
+    assert!(a.try_sync(Mass::Accept).ok);
+    a.sync();
+    assert!(ids.iter().all(|id| a.lib.get(*id).is_some_and(|n| n.trashed)));
+    assert!(a.lib.erasing.is_empty());
+    let mut c = w.computer("c", Library::default());
+    c.sync();
+    assert!(ids.iter().all(|id| c.lib.get(*id).is_none()));
+}
+
 /// A picture redrawn here while the one of the repository was on its way is kept, and sent
-/// by the next sync.
+/// by the next sync, with the new date that a sketch gives to its note or without.
 #[cfg(unix)]
 #[test]
 fn a_picture_redrawn_during_a_sync_is_kept() {
     use std::os::unix::fs::PermissionsExt;
-    let w = World::new("redrawn");
-    let (mut a, mut b, ids) = two(&w, &["# Un", "# Deux"]);
-    a.picture(ids[0], "s.png", "dessin");
-    a.sync();
-    b.sync();
-    b.picture(ids[0], "s.png", "dessin de B");
-    b.edit(ids[0], "# Un\nde B");
-    b.sync();
-    // the repository runs this while A sends its notes, after they were compared
-    a.here();
-    let here = Library::attachment_dir(ids[0]).join("s.png");
-    let hook = w.base.join("remote/hooks/post-receive");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, format!("#!/bin/sh\nprintf redessiné > '{}'\nrm \"$0\"\n", here.display())).unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-    a.edit(ids[1], "# Deux\nde A");
-    a.sync();
-    assert!(!hook.exists(), "the sync sent something");
-    assert_eq!(a.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
-    assert!(a.text(ids[0]).contains("de B"));
-    a.sync();
-    b.sync();
-    assert_eq!(a.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
-    assert_eq!(b.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
+    for dated in [false, true] {
+        let w = World::new("redrawn");
+        let (mut a, mut b, ids) = two(&w, &["# Un", "# Deux"]);
+        a.picture(ids[0], "s.png", "dessin");
+        a.sync();
+        b.sync();
+        b.picture(ids[0], "s.png", "dessin de B");
+        b.edit(ids[0], "# Un\nde B");
+        b.sync();
+        // the repository runs this while A sends its notes, after they were compared
+        a.here();
+        let here = Library::attachment_dir(ids[0]).join("s.png");
+        let hook = w.base.join("remote/hooks/post-receive");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\nprintf redessiné > '{}'\nrm \"$0\"\n", here.display())).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        a.edit(ids[1], "# Deux\nde A");
+        let out = run(Input::of(&a.lib, Mass::Ask));
+        assert!(!hook.exists(), "the sync sent something");
+        if dated {
+            a.lib.get_mut(ids[0]).unwrap().modified += 5;
+        }
+        apply(&mut a.lib, out.merge.unwrap());
+        assert_eq!(a.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"));
+        a.sync();
+        b.sync();
+        for c in [&a, &b] {
+            assert!(c.text(ids[0]).contains("de B"), "{dated}");
+            assert_eq!(c.picture_content(ids[0], "s.png").as_deref(), Some("redessiné"), "{dated}");
+        }
+    }
 }
 
 #[test]

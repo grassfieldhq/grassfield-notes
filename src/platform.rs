@@ -65,11 +65,13 @@ pub fn has_scheme(target: &str) -> bool {
     }
 }
 
-/// A link to a file beside a page: no control character, no ":" in its first part (before
+/// A link to a file beside a page: no character that draws nothing, no ":" in its first part (before
 /// "/", "?" or "#"), and not another computer's name.
 pub fn is_local_link(target: &str) -> bool {
     let first = target.split(['/', '?', '#']).next().unwrap_or("");
-    !first.contains(':') && !target.contains(char::is_control) && !names_a_computer(target)
+    // (the last two are no letters: a page cannot hold them, and they are left out of it)
+    let odd = |c: char| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}');
+    !first.contains(':') && !target.contains(odd) && !names_a_computer(target)
 }
 
 /// Two slashes first, of either kind: what follows is the name of a computer.

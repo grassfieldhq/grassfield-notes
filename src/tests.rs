@@ -369,7 +369,7 @@ fn exports_include_pictures() {
 }
 
 /// Links that lead neither to the web nor to a file beside the note.
-pub(crate) const ODD_LINKS: [&str; 16] = [
+pub(crate) const ODD_LINKS: [&str; 17] = [
     "javascript:x",
     "JavaScript:x",
     "<javascript:x>",
@@ -385,6 +385,7 @@ pub(crate) const ODD_LINKS: [&str; 16] = [
     "p\u{1}.html",
     "//ex.org/p.html",
     "/\\ex.org/p.html",
+    "/\u{ffff}/ex.org/p.html",
     "\\\\ex\\p.html",
 ];
 

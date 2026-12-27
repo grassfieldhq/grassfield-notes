@@ -89,6 +89,8 @@ pub struct Merge {
     pub upserts: Vec<Note>,
     /// Notes erased on the other side.
     pub deletes: Vec<u64>,
+    /// The person was asked about them, and said to put them in the trash.
+    to_trash: bool,
     /// Documents that came from the repository: (note, file name).
     taken: BTreeSet<(u64, String)>,
     synced_ids: BTreeSet<u64>,
@@ -729,7 +731,8 @@ pub(crate) fn merge(inp: &Input, remote: &Remote, file: &dyn Fn(Side, u64, &str)
                 (Some(x), Some(y)) if x == y => false,
                 (Some(x), Some(_)) if Some(x) == was => true,
                 (Some(_), Some(y)) if Some(y) == was => false,
-                _ => theirs,
+                // both changed it: the last change of the note wins, whoever wrote its text
+                _ => r.modified > l.modified,
             };
             if take {
                 plan.take.insert((*id, a.name.clone()));
@@ -1259,6 +1262,7 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
         merge: Some(Merge {
             upserts: plan.upserts,
             deletes: plan.deletes,
+            to_trash: inp.mass == Mass::Accept,
             taken: plan.take,
             synced_ids,
             base: plan.base,
@@ -1334,8 +1338,10 @@ pub fn apply(lib: &mut Library, m: Merge) -> usize {
         if Some(&version(n)) != m.start.get(&d) {
             continue; // edited during the sync: it will be sent again
         }
-        if n.trashed {
+        if n.trashed && !m.to_trash {
             erase.insert(d); // already in the trash here: gone for good, as on the other side
+        } else if n.trashed {
+            lib.sync_erased.insert(d); // it stays there, and is not sent back
         } else {
             n.set_state(|n| {
                 n.trashed = true;
