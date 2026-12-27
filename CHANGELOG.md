@@ -79,6 +79,7 @@ Fixes for the audit of the whole app of December 2026.
 - macOS: the extra `-psn_…` launch argument is no longer mistaken for a file to open.
 
 ### Security
+- A D-Bus message with something unknown in its header no longer cuts the app off from the menu bar, the keyring, the system's panels and screen readers (RUSTSEC-2026-0724): `zbus` 6.9.0, and its repair brought back to the 5.19.0 the others are built with (`vendor/zbus/BACKPORT.md`).
 Fixes for the security audit of 2026-11-08; details in [docs/SECURITY-AUDIT-2026-11-08.md](docs/SECURITY-AUDIT-2026-11-08.md).
 - Sync never follows links committed to the repository, and never reads or writes outside its folders.
 - The GitHub token moves to the system keyring and reaches git through `GIT_ASKPASS`, never its command line; a token saved by 1.0.0 is moved at the next start. The data folder is private (0700, library 0600).

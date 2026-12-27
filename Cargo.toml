@@ -11,6 +11,9 @@ keywords = ["notes", "markdown", "notebook", "egui", "desktop"]
 categories = ["text-editors", "gui"]
 exclude = ["shots/", "docs/screenshots/"]
 
+[workspace]
+exclude = ["vendor/zbus"]
+
 [[bin]]
 name = "grassfield-notes"
 path = "src/main.rs"
@@ -51,6 +54,11 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-native-keyring-store = "1"
+
+# zbus 5.19.0 with one repair brought back from 6.9.0 (vendor/zbus/BACKPORT.md): the crates that speak to screen readers
+# take no other version yet
+[patch.crates-io]
+zbus = { path = "vendor/zbus" }
 
 [profile.release]
 opt-level = 3
