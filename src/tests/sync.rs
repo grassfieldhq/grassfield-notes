@@ -294,6 +294,59 @@ fn many_notes_erased_at_once_are_confirmed_first() {
     assert_eq!(b.lib.notes.iter().filter(|n| n.trashed).count(), 3);
 }
 
+/// The repository was emptied and the answer is to keep the notes: those of the trash too.
+#[test]
+fn notes_of_the_trash_are_kept_and_sent_again() {
+    let w = World::new("trash-kept");
+    let (mut a, _, ids) = two(&w, &["# 1", "# 2", "# 3", "# 4"]);
+    a.picture(ids[0], "p.png", "photo");
+    for id in &ids[..3] {
+        a.lib.get_mut(*id).unwrap().set_state(|n| n.trashed = true);
+    }
+    a.sync();
+    a.lib.save().unwrap();
+    w.by_hand(|dir| {
+        std::fs::remove_dir_all(dir.join("notes")).unwrap();
+        std::fs::remove_dir_all(dir.join("attachments")).unwrap();
+    });
+    // one note is shown and three are in the trash: the question is about the four
+    let out = a.try_sync(Mass::Ask);
+    assert_eq!((out.ok, out.ask), (false, Some(4)), "{}", out.message);
+    assert!(out.message.contains("4 notes sur 4") || out.message.contains("4 notes out of 4"), "{}", out.message);
+    let out = a.try_sync(Mass::Refuse);
+    assert!(out.ok, "{}", out.message);
+    a.lib.save().unwrap();
+    let whole =
+        |lib: &Library| ids.iter().enumerate().all(|(k, id)| lib.get(*id).is_some_and(|n| n.trashed == (k < 3)));
+    assert!(whole(&a.lib) && a.lib.erasing.is_empty());
+    assert_eq!(a.picture_content(ids[0], "p.png").as_deref(), Some("photo"));
+    // in the daily copy too
+    let copy = std::fs::read_dir(a.data.with_file_name("copies")).unwrap().flatten().next().unwrap();
+    assert!(ids.iter().all(|id| Library::parse(&std::fs::read(copy.path()).unwrap()).unwrap().get(*id).is_some()));
+    // and in the repository
+    let mut c = w.computer("c", Library::default());
+    c.sync();
+    assert!(whole(&c.lib));
+    assert_eq!(c.picture_content(ids[0], "p.png").as_deref(), Some("photo"));
+}
+
+/// Many notes gone from the repository are asked about however full the trash is.
+#[test]
+fn a_full_trash_does_not_hide_the_notes_that_are_gone() {
+    let w = World::new("trash-full");
+    let texts: Vec<String> = (1..=12).map(|n| format!("# {n}")).collect();
+    let (mut a, mut b, ids) = two(&w, &texts.iter().map(String::as_str).collect::<Vec<_>>());
+    for id in &ids[4..] {
+        a.lib.get_mut(*id).unwrap().set_state(|n| n.trashed = true);
+    }
+    a.sync();
+    b.sync();
+    a.here();
+    a.lib.erase(|n| ids[..3].contains(&n.id));
+    a.sync();
+    assert_eq!(b.try_sync(Mass::Ask).ask, Some(3));
+}
+
 #[test]
 fn documents_are_added_and_removed_on_both_sides() {
     let w = World::new("documents");

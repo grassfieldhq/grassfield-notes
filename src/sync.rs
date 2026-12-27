@@ -758,7 +758,7 @@ pub(crate) fn merge(inp: &Input, remote: &Remote, file: &dyn Fn(Side, u64, &str)
                 None => l.modified > last_sync,
             };
             let restored = l.state_modified > last_sync && !l.trashed;
-            if !edited && !restored && !(inp.mass == Mass::Refuse && !l.trashed) {
+            if !edited && !restored && inp.mass != Mass::Refuse {
                 plan.deletes.push(l.id); // erased on the other side
                 continue;
             }
@@ -1155,16 +1155,20 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
     };
     let plan = merge(inp, &remote, &file);
 
-    // many notes at once may well be an accident on the other side: ask first
+    // many notes at once may well be an accident on the other side: ask first. Those of the
+    // trash count too, without a full trash hiding that many of the others are gone
     let shown = |id: &u64| inp.notes.iter().any(|n| n.id == *id && !n.trashed);
     let gone = plan.deletes.iter().filter(|id| shown(id)).count();
     let known = inp.synced_ids.iter().filter(|id| shown(id)).count();
-    if inp.mass == Mass::Ask && gone >= 3 && gone * 2 >= known {
+    let all_gone = plan.deletes.len();
+    let all_known = inp.notes.iter().filter(|n| inp.synced_ids.contains(&n.id)).count();
+    let many = |gone: usize, known: usize| gone >= 3 && gone * 2 >= known;
+    if inp.mass == Mass::Ask && (many(gone, known) || many(all_gone, all_known)) {
         let message = crate::i18n::trf(
             "Synchronisation en pause : {n} notes sur {all} ne sont plus dans le dépôt.",
-            &[("n", &gone), ("all", &known)],
+            &[("n", &all_gone), ("all", &all_known)],
         );
-        return Ok(Outcome { message, ask: Some(gone), ..Default::default() });
+        return Ok(Outcome { message, ask: Some(all_gone), ..Default::default() });
     }
 
     let aside = write_repo(dir, &plan, &remote, inp)
