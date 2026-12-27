@@ -40,6 +40,7 @@ fn layout_covers_every_byte() {
         dim_markup: true,
         spacing: 1.0,
         letter: 8.0,
+        code_height: 17.0,
     };
     for text in [
         "",

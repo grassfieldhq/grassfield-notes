@@ -406,6 +406,7 @@ impl GrassApp {
             dim_markup: settings.dim_markup,
             spacing: settings.line_spacing,
             letter: markdown::letter_width(&ctx, settings.font_size),
+            code_height: markdown::code_height(&ctx, settings.font_size),
         };
         let editor_id = Id::unique(("note-editor", id));
         if let Some((a, b)) = self.pending_cursor.take() {

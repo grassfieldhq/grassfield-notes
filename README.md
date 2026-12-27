@@ -172,4 +172,4 @@ Contributions are welcome, from bug reports and translations to themes and code.
 ## License
 Grassfield Notes is released under the [MIT License](LICENSE).
 
-Grassfield Notes is built on these open-source libraries: [egui / eframe](https://github.com/emilk/egui), [image](https://github.com/image-rs/image), [ab_glyph](https://github.com/alexheretic/ab-glyph), [serde](https://serde.rs), [chrono](https://github.com/chronotope/chrono), [dirs](https://github.com/dirs-dev/dirs-rs), [flate2](https://github.com/rust-lang/flate2-rs) and [crc32fast](https://github.com/srijs/rust-crc32fast).
+Grassfield Notes is built on these open-source libraries: [egui / eframe](https://github.com/emilk/egui), [image](https://github.com/image-rs/image), [ab_glyph](https://github.com/alexheretic/ab-glyph), [serde](https://serde.rs), [chrono](https://github.com/chronotope/chrono), [dirs](https://github.com/dirs-dev/dirs-rs), [flate2](https://github.com/rust-lang/flate2-rs) and [crc32fast](https://github.com/srijs/rust-crc32fast). The notices of every library built into the app are in `THIRD-PARTY-NOTICES.txt` in each download.

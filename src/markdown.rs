@@ -4,7 +4,7 @@ use crate::inline::{next_index, parts, Fences, LineKind, LinkKind};
 use crate::model::{image_ref, tag_spans, EditorFont};
 use crate::theme::Theme;
 use eframe::egui::text::{ByteIndex, LayoutJob, LayoutSection, TextFormat};
-use eframe::egui::{Color32, FontFamily, FontId, Stroke};
+use eframe::egui::{Color32, FontFamily, FontId, Margin, Stroke};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -42,11 +42,22 @@ pub struct MdStyle {
     pub spacing: f32,
     /// the width of a letter in a table (see `letter_width`)
     pub letter: f32,
+    /// the height of a line of code, without the space between two lines (see `code_height`)
+    pub code_height: f32,
 }
 
 /// The width of a letter of the fixed font at the size tables have, for a text of `size`.
 pub fn letter_width(ctx: &eframe::egui::Context, size: f32) -> f32 {
-    ctx.fonts_mut(|f| f.glyph_width(&FontId::new(size * CODE_SCALE, FontFamily::Monospace), '0'))
+    ctx.fonts_mut(|f| f.glyph_width(&code_font(size), '0'))
+}
+
+/// The height of the fixed font at the size code has, for a text of `size`.
+pub fn code_height(ctx: &eframe::egui::Context, size: f32) -> f32 {
+    ctx.fonts_mut(|f| f.row_height(&code_font(size)))
+}
+
+fn code_font(size: f32) -> FontId {
+    FontId::new(size * CODE_SCALE, FontFamily::Monospace)
 }
 
 /// The size of the fixed font beside the text's.
@@ -123,7 +134,10 @@ impl MdStyle {
         } else if f.tag {
             background = t.tag_bg;
         }
-        let line_height = Some((self.size * scale * 1.55 * self.spacing).round());
+        let line_height = (self.size * scale * 1.55 * self.spacing).round();
+        // the background of a word is as high as its font; that of a block of code goes from one line to the next
+        let between = if f.fence { ((line_height - self.code_height) / 2.0).max(0.0).ceil() as i8 } else { 0 };
+        let line_height = Some(line_height);
         if self.hide_markup && f.marker && !f.accent_marker {
             // practically invisible and zero-width, but still part of the text
             return TextFormat {
@@ -137,6 +151,7 @@ impl MdStyle {
             font_id: FontId::new(size, family),
             color,
             background,
+            background_margin: Margin::symmetric(0, between),
             line_height,
             italics: false,
             underline: if f.link && !f.marker { Stroke::new(1.0, t.accent.gamma_multiply(0.6)) } else { Stroke::NONE },
@@ -378,6 +393,7 @@ pub fn plain_job(text: &str, style: &MdStyle, wrap_width: f32) -> LayoutJob {
     job.wrap.max_width = wrap_width;
     job.sections.push(LayoutSection {
         leading_space: 0.0,
+        wrap_indent: 0.0,
         byte_range: ByteIndex(0)..ByteIndex(text.len()),
         format: style.format(Flags::default()),
     });
@@ -539,6 +555,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
         }
         job.sections.push(LayoutSection {
             leading_space: 0.0,
+            wrap_indent: 0.0,
             byte_range: ByteIndex(start)..ByteIndex(end),
             format: formats[idx].clone(),
         });
@@ -566,6 +583,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
                 if room > 0.0 && start < end {
                     job.sections.push(LayoutSection {
                         leading_space: room,
+                        wrap_indent: 0.0,
                         byte_range: ByteIndex(offset + start)..ByteIndex(offset + end),
                         format: style.format(f),
                     });
@@ -598,6 +616,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
             };
             job.sections.push(LayoutSection {
                 leading_space: 0.0,
+                wrap_indent: 0.0,
                 byte_range: ByteIndex(offset)..ByteIndex(offset + raw.len()),
                 format,
             });
@@ -634,6 +653,7 @@ pub fn layout_job_cached(text: &str, style: &MdStyle, wrap_width: f32, cache: &m
         // empty text still needs a format for the cursor height
         job.sections.push(LayoutSection {
             leading_space: 0.0,
+            wrap_indent: 0.0,
             byte_range: ByteIndex(0)..ByteIndex(0),
             format: style.format(Flags::default()),
         });
@@ -655,6 +675,33 @@ mod tests {
             dim_markup: true,
             spacing: 1.0,
             letter: 8.0,
+            code_height: 17.0,
+        }
+    }
+
+    /// The background of a block of code is one, whatever the space between the lines and the screen's scale.
+    #[test]
+    fn the_lines_of_a_block_of_code_share_one_background() {
+        use eframe::egui::{epaint::text::*, Rect};
+        for (scale, spacing, size) in [(1.0, 1.0, 16.0), (1.25, 1.0, 16.0), (1.5, 1.6, 15.0), (2.0, 0.85, 22.0)] {
+            let mut fonts = Fonts::new(TextOptions::default(), FontDefinitions::default());
+            let mut fonts = fonts.with_pixels_per_point(scale);
+            let code_height = fonts.row_height(&code_font(size));
+            let style = MdStyle { size, spacing, code_height, ..style() };
+            let galley = fonts.layout_job(layout_job("```\nfn main() {\n    un();\n}\n```\n", &style, 600.0));
+            let grounds: Vec<Rect> = (galley.rows.iter().filter(|r| !r.glyphs.is_empty()))
+                .map(|r| {
+                    let v = &r.visuals;
+                    let mut ground = Rect::NOTHING;
+                    v.mesh.vertices[..v.glyph_vertex_range.start].iter().for_each(|v| ground.extend_with(v.pos));
+                    ground.translate(r.pos.to_vec2())
+                })
+                .collect();
+            assert_eq!(grounds.len(), 5);
+            for two in grounds.windows(2) {
+                let gap = two[1].top() - two[0].bottom();
+                assert!((-3.0..=0.0).contains(&gap), "{gap} between two lines at {scale}, {spacing}, {size}");
+            }
         }
     }
 

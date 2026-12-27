@@ -407,8 +407,8 @@ pub(super) fn take_pasted_image(ctx: &egui::Context) -> Option<Arc<egui::ColorIm
 
 /// The pasted picture as PNG bytes.
 pub(super) fn encode_png(image: &egui::ColorImage) -> Result<Vec<u8>, String> {
-    let [w, h] = image.size;
-    let rgba: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+    let [w, h] = image.resolution();
+    let rgba: Vec<u8> = image.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     let buf = image::RgbaImage::from_raw(w as u32, h as u32, rgba).ok_or_else(|| "bad picture size".to_string())?;
     let mut out = std::io::Cursor::new(Vec::new());
     buf.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
@@ -473,7 +473,7 @@ pub(super) fn store_pasted_png_with(
     max_side: u32,
     max_bytes: u64,
 ) -> Result<String, PasteError> {
-    let [w, h] = image.size;
+    let [w, h] = image.resolution();
     if w as u64 > max_side as u64 || h as u64 > max_side as u64 {
         return Err(PasteError::TooLarge);
     }

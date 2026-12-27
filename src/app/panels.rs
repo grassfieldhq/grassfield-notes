@@ -282,9 +282,9 @@ impl GrassApp {
             self.shot_requested = true;
             let done = self.shot_done.clone();
             ctx.request_screenshot(move |img| {
-                let [w, h] = img.size;
+                let [w, h] = img.resolution();
                 let mut bytes = Vec::with_capacity(w * h * 4);
-                for p in &img.pixels {
+                for p in img.pixels() {
                     bytes.extend_from_slice(&[p.r(), p.g(), p.b(), 255]);
                 }
                 if let Some(dir) = path.parent() {
