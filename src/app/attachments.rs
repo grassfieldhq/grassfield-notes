@@ -1,6 +1,7 @@
 //! Strip of attached documents (scans, images, PDFs) under the note.
 
 use super::*;
+use crate::symbols::Symbol;
 
 impl GrassApp {
     pub(super) fn attachments_bar(&mut self, ui: &mut egui::Ui, id: u64, locked: bool) {
@@ -17,16 +18,17 @@ impl GrassApp {
             .resizable(false)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    chrome::inline(ui, Symbol::Paperclip, 15.0, t.muted);
                     ui.label(
                         egui::RichText::new(crate::i18n::trf(
-                            "📎 Documents joints ({0})",
+                            "Documents joints ({0})",
                             &[("0", &list.len() as &dyn std::fmt::Display)],
                         ))
                         .font(FontId::new(12.5, FontFamily::Name("bold".into())))
                         .color(t.muted),
                     );
                     ui.label(
-                        egui::RichText::new(crate::i18n::tr("clic : ouvrir · clic droit : plus d'options"))
+                        egui::RichText::new(crate::i18n::tr("clic : ouvrir · clic droit : plus d’options"))
                             .size(11.5)
                             .color(t.faint),
                     );
@@ -81,7 +83,7 @@ impl GrassApp {
                                 if if a.is_pdf() { tools.pdf } else { tools.ocr } {
                                     crate::i18n::tr("En attente de lecture").to_string()
                                 } else {
-                                    crate::i18n::tr("Texte non lu : outil absent").to_string()
+                                    crate::i18n::tr("Texte non lu : outil absent").to_string()
                                 }
                             } else if a.text.is_empty() {
                                 crate::i18n::tr("Aucun texte trouvé").to_string()

@@ -352,6 +352,75 @@ fn a_damaged_file_erases_nothing() {
     assert_eq!(std::fs::read_to_string(repo.join("notes/lisez-moi.md")).unwrap(), "à moi");
 }
 
+/// A note of the repository that cannot be read is not a deleted note, and what somebody put
+/// in the repository by hand is not removed.
+#[test]
+fn an_unreadable_note_of_the_repository_is_deleted_nowhere() {
+    let w = World::new("unread");
+    let mut a = w.computer("a", Library::default());
+    for n in 0..6 {
+        a.lib.new_note(format!("# Note {n}"));
+    }
+    a.sync();
+    let count = a.lib.notes.len();
+    let notes = |dir: &Path| {
+        let names = std::fs::read_dir(dir.join("notes")).unwrap().flatten();
+        names.map(|e| e.file_name().to_string_lossy().to_string()).collect::<Vec<_>>()
+    };
+    // somebody breaks a note on the server, writes their own presentation, and adds a file
+    w.by_hand(|dir| {
+        std::fs::write(dir.join("notes").join(&notes(dir)[0]), "sans en-tête").unwrap();
+        std::fs::write(dir.join("notes/idee.md"), "# Une idée").unwrap();
+        std::fs::write(dir.join("README.md"), "Mon dépôt").unwrap();
+    });
+    // no note is lost here, and the files are all still there
+    for _ in 0..2 {
+        let said = a.sync();
+        assert_eq!((a.lib.notes.len(), a.lib.count(&Filter::Trash)), (count, 0), "{said}");
+    }
+    w.by_hand(|dir| {
+        assert_eq!(notes(dir).len(), count + 1);
+        assert_eq!(std::fs::read_dir(dir.join("illisible")).unwrap().count(), 1);
+        assert_eq!(std::fs::read_to_string(dir.join("notes/idee.md")).unwrap(), "# Une idée");
+        assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "Mon dépôt");
+        std::fs::write(dir.join("vu"), "").unwrap();
+    });
+}
+
+/// A note lost with a damaged library was not erased by the person: the repository gives it
+/// back, instead of losing it too.
+#[test]
+fn notes_lost_with_a_damaged_library_come_back_from_the_repository() {
+    let w = World::new("lost");
+    let mut a = w.computer("a", Library::default());
+    let ids: Vec<u64> = (0..6).map(|n| a.lib.new_note(format!("# Note {n}"))).collect();
+    a.sync();
+    a.lib.save().unwrap();
+    // the end of the file is gone, and so are the copies
+    let json = std::fs::read(&a.data).unwrap();
+    let cut = json.windows(6).position(|x| x == b"Note 3").unwrap();
+    std::fs::write(&a.data, &json[..cut]).unwrap();
+    std::fs::remove_dir_all(a.data.with_file_name("copies")).unwrap();
+    let Loaded::Unreadable(d) = Library::load() else { panic!("read as a good library") };
+    let mut a = w.computer("a", d.found.unwrap());
+    assert_eq!(a.lib.notes.len(), 3);
+    a.sync();
+    assert!(ids.iter().all(|id| a.lib.get(*id).is_some_and(|n| !n.trashed)));
+    // the same with a copy that knows of the last sync: one note is missing from it
+    a.lib.save().unwrap();
+    let mut old = a.lib.clone();
+    old.notes.retain(|n| n.id != ids[5]);
+    std::fs::write(&a.data, [0; 64]).unwrap();
+    for e in std::fs::read_dir(a.data.with_file_name("copies")).unwrap().flatten() {
+        std::fs::write(e.path(), serde_json::to_vec(&old).unwrap()).unwrap();
+    }
+    let Loaded::Unreadable(d) = Library::load() else { panic!("read as a good library") };
+    let mut a = w.computer("a", d.found.unwrap());
+    assert_eq!(a.lib.notes.len(), 5);
+    a.sync();
+    assert!(ids.iter().all(|id| a.lib.get(*id).is_some_and(|n| !n.trashed)));
+}
+
 #[test]
 fn the_examples_of_a_second_computer_are_not_sent() {
     let w = World::new("examples");
@@ -363,6 +432,15 @@ fn the_examples_of_a_second_computer_are_not_sent() {
     b.sync();
     a.sync();
     assert_eq!(a.lib.notes.len(), count, "no second set of examples");
+    // nor those of version 1.1, written with typed apostrophes and spaces
+    let mut old = Library::sample();
+    for n in &mut old.notes {
+        n.text = n.text.replace('’', "'").replace('\u{a0}', " ");
+    }
+    let mut c = w.computer("c", old);
+    c.sync();
+    a.sync();
+    assert_eq!(a.lib.notes.len(), count, "no third set of examples");
 }
 
 /// Another computer sent its notes between our reading and our sending: tried again.

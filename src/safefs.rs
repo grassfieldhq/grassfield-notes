@@ -89,7 +89,7 @@ pub fn reason(e: &std::io::Error) -> String {
     }
     let s = match e.kind() {
         PermissionDenied => "accès refusé par le système",
-        NotFound => "le fichier ou le dossier n'existe plus",
+        NotFound => "le fichier ou le dossier n’existe plus",
         StorageFull | QuotaExceeded => "le disque est plein",
         ReadOnlyFilesystem => "ce disque est en lecture seule",
         _ => return e.to_string(),
@@ -409,7 +409,7 @@ fn write_in_place(path: &Path, meta: &std::fs::Metadata, bytes: &[u8], backups: 
             Err(e)
         }
         Err(e) => {
-            let kept = crate::i18n::trf("l'ancien contenu est gardé dans {path}", &[("path", &backup.display())]);
+            let kept = crate::i18n::trf("l’ancien contenu est gardé dans {path}", &[("path", &backup.display())]);
             Err(std::io::Error::new(e.kind(), format!("{} ; {kept}", reason(&e))))
         }
     }

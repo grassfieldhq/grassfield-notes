@@ -1,6 +1,7 @@
 //! Full-window settings screen with a section list on the left.
 
 use super::*;
+use crate::symbols::Symbol;
 
 impl GrassApp {
     pub(super) fn settings_screen(&mut self, ui: &mut egui::Ui) {
@@ -9,46 +10,40 @@ impl GrassApp {
         if ctx.input(|i| i.key_pressed(Key::Escape)) && !self.picker.busy() && !self.modal_open() {
             self.show_settings = false;
         }
-        // top bar
-        egui::Panel::top("settings-top")
-            .frame(egui::Frame::new().fill(t.list_bg).inner_margin(Margin::symmetric(16, 10)))
-            .show_separator_line(true)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let back = egui::Button::new(
-                        egui::RichText::new(crate::i18n::tr("‹  Retour aux notes")).color(t.accent_text).size(14.0),
-                    );
-                    if ui.add(back).on_hover_text(crate::i18n::tr("Échap")).clicked() {
-                        self.show_settings = false;
-                    }
-                    ui.add_space(12.0);
-                    ui.label(
-                        egui::RichText::new(crate::i18n::tr("Préférences"))
-                            .font(FontId::new(20.0, FontFamily::Name("bold".into())))
-                            .color(t.text),
-                    );
-                });
-            });
         // section list
         let pages = [
-            (SettingsPage::Language, "🌐", crate::i18n::tr("Langue")),
-            (SettingsPage::Appearance, "🎨", crate::i18n::tr("Apparence")),
-            (SettingsPage::Icon, "🌿", crate::i18n::tr("Icône de l'app")),
-            (SettingsPage::Editor, "✏", crate::i18n::tr("Éditeur")),
-            (SettingsPage::Sync, "🔄", crate::i18n::tr("Synchronisation GitHub")),
-            (SettingsPage::Export, "📤", crate::i18n::tr("Export")),
-            (SettingsPage::Data, "💾", crate::i18n::tr("Données et documents")),
-            (SettingsPage::Shortcuts, "⌨", crate::i18n::tr("Raccourcis")),
+            (SettingsPage::Language, Symbol::Globe, crate::i18n::tr("Langue")),
+            (SettingsPage::Appearance, Symbol::Appearance, crate::i18n::tr("Apparence")),
+            (SettingsPage::Icon, Symbol::Grass, crate::i18n::tr("Icône de l’app")),
+            (SettingsPage::Editor, Symbol::Pencil, crate::i18n::tr("Éditeur")),
+            (SettingsPage::Sync, Symbol::Sync, crate::i18n::tr("Synchronisation GitHub")),
+            (SettingsPage::Export, Symbol::Export, crate::i18n::tr("Export")),
+            (SettingsPage::Data, Symbol::Drive, crate::i18n::tr("Données et documents")),
+            (SettingsPage::Shortcuts, Symbol::Keyboard, crate::i18n::tr("Raccourcis")),
         ];
         egui::Panel::left("settings-nav")
-            .frame(egui::Frame::new().fill(t.sidebar_bg).inner_margin(Margin::symmetric(10, 14)))
-            .exact_size(270.0)
+            .frame(egui::Frame::new().fill(t.sidebar_bg).inner_margin(Margin::symmetric(8, 0)))
+            .exact_size(250.0)
             .resizable(false)
             .show_separator_line(false)
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for (page, icon, label) in pages {
-                    let r = Self::sidebar_row(ui, &t, icon, label, None, self.settings_page == page, 0.0);
+                chrome::bar(ui, &t, chrome::Column { first: true, last: false, margin: 8.0 });
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let back = Self::sidebar_row(
+                    ui,
+                    &t,
+                    Symbol::ChevronLeft,
+                    crate::i18n::tr("Retour aux notes"),
+                    None,
+                    false,
+                    0.0,
+                );
+                if back.on_hover_text(crate::i18n::tr("Échap")).clicked() {
+                    self.show_settings = false;
+                }
+                ui.add_space(12.0);
+                for (page, symbol, label) in pages {
+                    let r = Self::sidebar_row(ui, &t, symbol, label, None, self.settings_page == page, 0.0);
                     if r.clicked() {
                         self.settings_page = page;
                     }
@@ -56,14 +51,15 @@ impl GrassApp {
             });
         let mut changed = false;
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(t.editor_bg).inner_margin(Margin::symmetric(32, 20)))
+            .frame(egui::Frame::new().fill(t.editor_bg).inner_margin(Margin::symmetric(24, 0)))
             .show(ui, |ui| {
+                chrome::bar(ui, &t, chrome::Column { first: false, last: true, margin: 24.0 });
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.set_max_width(820.0);
                     let title = pages.iter().find(|p| p.0 == self.settings_page).map(|p| p.2).unwrap_or("");
                     ui.label(
                         egui::RichText::new(title)
-                            .font(FontId::new(22.0, FontFamily::Name("bold".into())))
+                            .font(FontId::new(26.0, FontFamily::Name("title".into())))
                             .color(t.text),
                     );
                     ui.add_space(12.0);
@@ -99,13 +95,13 @@ impl GrassApp {
         Self::section(
             ui,
             t,
-            crate::i18n::tr("Langue de l'interface"),
+            crate::i18n::tr("Langue de l’interface"),
             crate::i18n::tr("Les notes elles-mêmes ne sont pas traduites."),
         );
         let current = self.lib.settings.language;
         let auto_label = format!(
             "{}  ·  {}",
-            crate::i18n::tr("Automatique (langue de l'ordinateur)"),
+            crate::i18n::tr("Automatique (langue de l’ordinateur)"),
             crate::i18n::system().native_name()
         );
         let mut choices: Vec<(Option<crate::i18n::Lang>, String)> = vec![(None, auto_label)];
@@ -146,14 +142,32 @@ impl GrassApp {
 
     fn page_appearance(&mut self, ui: &mut egui::Ui, t: &Theme) -> bool {
         let mut changed = false;
+        let mut follow = self.lib.settings.follows_system();
+        let hint =
+            crate::i18n::tr("Le thème Grassfield, clair ou sombre comme le reste de l’ordinateur, avec sa couleur.");
+        if chrome::switch(ui, t, &mut follow, crate::i18n::tr("Suivre l’apparence du système")) {
+            // (off: the theme shown now becomes the one chosen)
+            let shown = if t.dark { theme::GRASSFIELD_DARK } else { theme::GRASSFIELD_LIGHT };
+            if follow {
+                self.lib.settings.follow_system = Some(true);
+            } else {
+                self.lib.settings.choose_theme(shown);
+            }
+            changed = true;
+        }
+        ui.label(egui::RichText::new(hint).size(12.0).color(t.muted));
         for (dark, title) in [(false, crate::i18n::tr("Thèmes clairs")), (true, crate::i18n::tr("Thèmes sombres"))] {
             Self::section(ui, t, title, "");
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
-                for (i, th) in theme::all().iter().enumerate().filter(|(_, th)| th.dark == dark) {
+                // (Grassfield's own first)
+                let own = if dark { theme::GRASSFIELD_DARK } else { theme::GRASSFIELD_LIGHT };
+                let others = (0..theme::all().len()).filter(|i| *i != own && theme::all()[*i].dark == dark);
+                for i in std::iter::once(own).chain(others) {
+                    let th = &theme::all()[i];
                     let (r, resp) = ui.allocate_exact_size(Vec2::new(150.0, 86.0), Sense::click());
                     let p = ui.painter();
-                    let sel = self.lib.settings.theme == i;
+                    let sel = !self.lib.settings.follows_system() && self.lib.settings.theme == i;
                     p.rect_filled(r, 8.0, th.editor_bg);
                     let side = Rect::from_min_size(r.min, Vec2::new(34.0, r.height()));
                     p.rect_filled(side, CornerRadius { nw: 8, sw: 8, ne: 0, se: 0 }, th.sidebar_bg);
@@ -192,19 +206,15 @@ impl GrassApp {
                     };
                     p.rect_stroke(r, 8.0, stroke, egui::StrokeKind::Outside);
                     if resp.on_hover_text(th.name).clicked() {
-                        self.lib.settings.theme = i;
+                        self.lib.settings.choose_theme(i);
                         changed = true;
                     }
                 }
             });
         }
         Self::section(ui, t, crate::i18n::tr("Liste des notes"), "");
-        changed |= ui
-            .checkbox(
-                &mut self.lib.settings.show_previews,
-                crate::i18n::tr("Afficher un aperçu du texte sous chaque titre"),
-            )
-            .changed();
+        let label = crate::i18n::tr("Afficher un aperçu du texte sous chaque titre");
+        changed |= chrome::switch(ui, t, &mut self.lib.settings.show_previews, label);
         ui.label(
             egui::RichText::new(crate::i18n::trf(
                 "{0} thèmes disponibles.",
@@ -221,8 +231,8 @@ impl GrassApp {
         Self::section(
             ui,
             t,
-            crate::i18n::tr("Choisissez l'icône de Grassfield Notes"),
-            crate::i18n::tr("Elle s'affiche dans la barre des tâches et en haut de la barre latérale."),
+            crate::i18n::tr("Choisissez l’icône de Grassfield Notes"),
+            crate::i18n::tr("Elle s’affiche dans le Dock ou la barre des tâches, et en haut de la barre latérale."),
         );
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
@@ -265,7 +275,7 @@ impl GrassApp {
         let s = &mut self.lib.settings;
         Self::section(ui, t, crate::i18n::tr("Texte"), "");
         egui::Grid::new("prefs-editor").num_columns(2).spacing([24.0, 14.0]).show(ui, |ui| {
-            ui.label(crate::i18n::tr("Police de l'éditeur"));
+            ui.label(crate::i18n::tr("Police de l’éditeur"));
             ui.horizontal(|ui| {
                 changed |= ui.selectable_value(&mut s.editor_font, EditorFont::Sans, "Sans").changed();
                 changed |= ui.selectable_value(&mut s.editor_font, EditorFont::Serif, "Serif").changed();
@@ -286,7 +296,7 @@ impl GrassApp {
                 .changed();
             ui.end_row();
             ui.label(crate::i18n::tr("Symboles Markdown"));
-            changed |= ui.checkbox(&mut s.dim_markup, crate::i18n::tr("Atténuer les symboles (**, #, ~~…)")).changed();
+            changed |= chrome::switch(ui, t, &mut s.dim_markup, crate::i18n::tr("Atténuer les symboles (**, #, ~~…)"));
             ui.end_row();
         });
         if changed {
@@ -301,7 +311,7 @@ impl GrassApp {
         let mut forget_token = false;
         ui.label(
             egui::RichText::new(
-                crate::i18n::tr("Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l'emporte et l'autre version est gardée dans une note à part. Une note effacée sur un ordinateur va dans la corbeille des autres."),
+                crate::i18n::tr("Vos notes sont copiées dans un dépôt GitHub sous forme de fichiers Markdown (un fichier par note, documents joints compris). Sur un autre ordinateur, indiquez le même dépôt pour retrouver vos notes. Si une note change des deux côtés, la plus récente l’emporte et l’autre version est gardée dans une note à part. Une note effacée sur un ordinateur va dans la corbeille des autres."),
             )
             .size(13.0)
             .color(t.muted),
@@ -310,44 +320,49 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Dépôt"),
-            crate::i18n::tr("Créez d'abord un dépôt vide et privé sur github.com."),
+            crate::i18n::tr("Créez d’abord un dépôt vide et privé sur github.com."),
         );
         let s = &mut self.lib.settings.sync;
         egui::Grid::new("prefs-sync").num_columns(2).spacing([24.0, 12.0]).show(ui, |ui| {
-            ui.label(crate::i18n::tr("Adresse du dépôt"));
+            let label = ui.label(crate::i18n::tr("Adresse du dépôt")).id;
             changed |= ui
                 .add(
                     egui::TextEdit::singleline(&mut s.repo_url)
                         .hint_text(crate::i18n::tr("https://github.com/nom/mes-notes.git"))
                         .desired_width(420.0),
                 )
+                .labelled_by(label)
                 .changed();
             ui.end_row();
-            ui.label(crate::i18n::tr("Branche"));
-            changed |=
-                ui.add(egui::TextEdit::singleline(&mut s.branch).hint_text("main").desired_width(160.0)).changed();
+            let label = ui.label(crate::i18n::tr("Branche")).id;
+            changed |= ui
+                .add(egui::TextEdit::singleline(&mut s.branch).hint_text("main").desired_width(160.0))
+                .labelled_by(label)
+                .changed();
             ui.end_row();
-            ui.label(crate::i18n::tr("Jeton d'accès"));
+            let label = ui.label(crate::i18n::tr("Jeton d’accès")).id;
             ui.horizontal(|ui| {
                 // the token goes to the system keyring when the field is left, never to the notes folder
                 let hint = if s.token_in_keyring {
-                    crate::i18n::tr("•••••• enregistré dans le trousseau du système")
+                    crate::i18n::tr("•••••• enregistré dans le Coffre du système")
                 } else {
                     crate::i18n::tr("ghp_… (facultatif avec SSH)")
                 };
-                let r = ui.add(
-                    egui::TextEdit::singleline(&mut self.token_input)
-                        .password(true)
-                        .hint_text(hint)
-                        .desired_width(420.0),
-                );
+                let r = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.token_input)
+                            .password(true)
+                            .hint_text(hint)
+                            .desired_width(420.0),
+                    )
+                    .labelled_by(label);
                 if r.lost_focus() && !self.token_input.trim().is_empty() {
                     store_token = Some(std::mem::take(&mut self.token_input).trim().to_string());
                 }
                 if (s.token_in_keyring || !s.token.is_empty())
                     && ui
                         .add_enabled(self.secret_job.is_none(), egui::Button::new(crate::i18n::tr("Oublier")))
-                        .on_hover_text(crate::i18n::tr("Retirer le jeton du trousseau du système"))
+                        .on_hover_text(crate::i18n::tr("Retirer le jeton du Coffre du système"))
                         .clicked()
                 {
                     forget_token = true;
@@ -355,9 +370,12 @@ impl GrassApp {
             });
             ui.end_row();
             ui.label(crate::i18n::tr("Automatique"));
-            changed |= ui
-                .checkbox(&mut s.auto, crate::i18n::tr("Synchroniser au démarrage puis toutes les 10 minutes"))
-                .changed();
+            changed |= chrome::switch(
+                ui,
+                t,
+                &mut s.auto,
+                crate::i18n::tr("Synchroniser au démarrage puis toutes les 10 minutes"),
+            );
             ui.end_row();
         });
         if let Some(token) = store_token {
@@ -372,7 +390,7 @@ impl GrassApp {
         }
         ui.label(
             egui::RichText::new(
-                crate::i18n::tr("Jeton : sur GitHub, Paramètres › Developer settings › Personal access tokens › Fine-grained, accès « Contents : lecture et écriture » au dépôt. Il est rangé dans le trousseau du système, jamais avec vos notes. Avec une adresse git@github.com:…, votre clé SSH est utilisée et le jeton n'est pas nécessaire."),
+                crate::i18n::tr("Jeton : sur GitHub, Paramètres › Developer settings › Personal access tokens › Fine-grained, accès « Contents : lecture et écriture » au dépôt. Il est rangé dans le Coffre du système, jamais avec vos notes. Avec une adresse git@github.com:…, votre clé SSH est utilisée et le jeton n’est pas nécessaire."),
             )
             .size(12.0)
             .color(t.muted),
@@ -380,11 +398,8 @@ impl GrassApp {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             let busy = self.sync_job.is_some();
-            let label = if busy {
-                crate::i18n::tr("Synchronisation…")
-            } else {
-                crate::i18n::tr("🔄  Synchroniser maintenant")
-            };
+            let label =
+                if busy { crate::i18n::tr("Synchronisation…") } else { crate::i18n::tr("Synchroniser maintenant") };
             let b = egui::Button::new(egui::RichText::new(label).color(Color32::WHITE).size(14.0))
                 .fill(t.accent)
                 .stroke(Stroke::NONE);
@@ -394,7 +409,7 @@ impl GrassApp {
             if busy {
                 ui.spinner();
             }
-            if ui.button(crate::i18n::tr("📂  Ouvrir la copie locale")).clicked() {
+            if ui.button(crate::i18n::tr("Ouvrir la copie locale")).clicked() {
                 let d = sync::repo_dir();
                 let _ = std::fs::create_dir_all(&d);
                 let _ = crate::platform::open_path(&d);
@@ -409,7 +424,7 @@ impl GrassApp {
         ui.label(
             egui::RichText::new(if last > 0 {
                 crate::i18n::trf(
-                    "Dernière synchronisation : {0}",
+                    "Dernière synchronisation : {0}",
                     &[("0", &format_full_date(last) as &dyn std::fmt::Display)],
                 )
             } else {
@@ -426,7 +441,7 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Exporter toutes les notes"),
-            crate::i18n::tr("Une note s'exporte aussi depuis son menu « ••• » ou un clic droit dans la liste."),
+            crate::i18n::tr("Une note s’exporte aussi depuis son menu « ••• » ou un clic droit dans la liste."),
         );
         ui.horizontal_wrapped(|ui| {
             for f in export::ALL {
@@ -436,12 +451,11 @@ impl GrassApp {
         ui.add_space(10.0);
         let n = self.lib.notes.iter().filter(|n| !n.trashed).count();
         let b = egui::Button::new(
-            egui::RichText::new(crate::i18n::trf(
-                "📤  Exporter {n} note(s) en {0}",
-                &[
-                    ("0", &self.export_all_format.ext().to_uppercase() as &dyn std::fmt::Display),
-                    ("n", &n as &dyn std::fmt::Display),
-                ],
+            egui::RichText::new(crate::i18n::trn(
+                n,
+                "Exporter {n} note en {0}",
+                "Exporter {n} notes en {0}",
+                &[("0", &self.export_all_format.ext().to_uppercase())],
             ))
             .color(Color32::WHITE),
         )
@@ -454,7 +468,7 @@ impl GrassApp {
         }
         ui.label(
             egui::RichText::new(crate::i18n::trf(
-                "Dossier : {0}",
+                "Dossier : {0}",
                 &[("0", &Self::export_dir().display() as &dyn std::fmt::Display)],
             ))
             .size(12.0)
@@ -484,37 +498,42 @@ impl GrassApp {
             ui,
             t,
             crate::i18n::tr("Vos notes restent sur cet ordinateur"),
-            crate::i18n::tr("Elles fonctionnent sans connexion ; la synchronisation GitHub est facultative."),
+            crate::i18n::tr("Elles fonctionnent sans connexion ; la synchronisation GitHub est facultative."),
         );
         ui.label(egui::RichText::new(Library::data_path().display().to_string()).monospace().size(12.0).color(t.muted));
         ui.horizontal(|ui| {
-            if ui.button(crate::i18n::tr("📂  Ouvrir le dossier des notes")).clicked() {
+            if ui.button(crate::i18n::tr("Ouvrir le dossier des notes")).clicked() {
                 let d = Library::data_dir();
                 let _ = std::fs::create_dir_all(&d);
                 let _ = crate::platform::open_path(&d);
             }
-            if ui.button(crate::i18n::tr("📥  Importer des notes (.md, .txt)…")).clicked() {
+            if ui.button(crate::i18n::tr("Importer des notes (.md, .txt)…")).clicked() {
                 self.actions.push(Action::PickFiles(Purpose::Import));
             }
         });
+        ui.label(
+            egui::RichText::new(crate::i18n::tr("Une copie de vos notes est gardée pour chacun des trois derniers jours où vous les avez ouvertes, dans le dossier « copies ». Une note effacée pour de bon en est retirée aussi."))
+                .size(12.5)
+                .color(t.muted),
+        );
         Self::section(
             ui,
             t,
             crate::i18n::tr("Fichiers Markdown"),
             crate::i18n::tr(
-                "Grassfield Notes peut aussi lire et modifier n'importe quel fichier .md, sans l'ajouter à vos notes.",
+                "Grassfield Notes peut aussi lire et modifier n’importe quel fichier .md, sans l’ajouter à vos notes.",
             ),
         );
         ui.horizontal_wrapped(|ui| {
-            if ui.button(crate::i18n::tr("📄  Ouvrir un fichier .md… (Ctrl+O)")).clicked() {
+            if ui.button(crate::i18n::tr("Ouvrir un fichier .md… (Ctrl+O)")).clicked() {
                 self.actions.push(Action::PickFiles(Purpose::OpenFile));
             }
             // in the Grassfield desktop the session itself makes Notes the app for .md files
             let grassfield = std::env::var("GRASSFIELD_SESSION").as_deref() == Ok("1");
             if !grassfield
                 && ui
-                    .button(crate::i18n::tr("🔗  Ouvrir les fichiers .md avec Grassfield Notes"))
-                    .on_hover_text(crate::i18n::tr("Double-cliquer sur un fichier .md l'ouvrira ici"))
+                    .button(crate::i18n::tr("Ouvrir les fichiers .md avec Grassfield Notes"))
+                    .on_hover_text(crate::i18n::tr("Double-cliquer sur un fichier .md l’ouvrira ici"))
                     .clicked()
             {
                 let msg = desktop::associate_markdown();
@@ -523,16 +542,17 @@ impl GrassApp {
         });
         ui.label(
             egui::RichText::new(crate::i18n::tr(
-                "Vous pouvez aussi glisser un fichier .md dans la fenêtre, ou lancer : grassfield-notes fichier.md",
+                "Vous pouvez aussi glisser un fichier .md dans la fenêtre, ou lancer : grassfield-notes fichier.md",
             ))
             .size(12.0)
             .color(t.muted),
         );
         let docs: usize = self.lib.notes.iter().map(|n| n.attachments.len()).sum();
         ui.label(
-            egui::RichText::new(crate::i18n::trf(
-                "{0} notes, {1} documents joints",
-                &[("0", &self.lib.notes.len() as &dyn std::fmt::Display), ("1", &docs as &dyn std::fmt::Display)],
+            egui::RichText::new(format!(
+                "{}, {}",
+                crate::i18n::trn(self.lib.notes.len(), "{n} note", "{n} notes", &[]),
+                crate::i18n::trn(docs, "{n} document joint", "{n} documents joints", &[]),
             ))
             .size(12.5)
             .color(t.muted),
@@ -544,7 +564,7 @@ impl GrassApp {
             crate::i18n::tr("Le texte des images et des PDF est lu pour que la recherche les trouve."),
         );
         let tools = attach::tools();
-        let status = |ok: bool| if ok { crate::i18n::tr("✔ installé") } else { crate::i18n::tr("✖ absent") };
+        let status = |ok: bool| if ok { crate::i18n::tr("installé") } else { crate::i18n::tr("absent") };
         egui::Grid::new("tools").num_columns(2).spacing([24.0, 8.0]).show(ui, |ui| {
             ui.label(crate::i18n::tr("Lecture du texte des images (tesseract)"));
             ui.label(egui::RichText::new(status(tools.ocr)).color(if tools.ocr { t.accent_text } else { t.muted }));
@@ -554,10 +574,10 @@ impl GrassApp {
             ui.end_row();
         });
         if !tools.ocr || !tools.pdf {
-            ui.label(egui::RichText::new(crate::i18n::tr("Installez « tesseract » et « poppler » avec le gestionnaire de paquets pour activer la recherche dans les documents.")).size(12.0).color(t.muted));
+            ui.label(egui::RichText::new(crate::i18n::tr("Installez « tesseract » et « poppler » avec le gestionnaire de paquets pour activer la recherche dans les documents.")).size(12.0).color(t.muted));
         }
         ui.horizontal(|ui| {
-            if ui.button(crate::i18n::tr("📷  Numériser un document…")).clicked() {
+            if ui.button(crate::i18n::tr("Numériser un document…")).clicked() {
                 self.actions.push(Action::PickFiles(Purpose::Scan));
             }
             if self.reader.busy() {
@@ -585,8 +605,9 @@ impl GrassApp {
                 ("Ctrl+O", crate::i18n::tr("Ouvrir un fichier Markdown")),
                 ("Ctrl+S", crate::i18n::tr("Enregistrer le fichier ouvert")),
                 ("Ctrl+W", crate::i18n::tr("Fermer le fichier ouvert")),
-                ("Ctrl+,", crate::i18n::tr("Préférences")),
-                (crate::i18n::tr("Échap"), crate::i18n::tr("Fermer les préférences")),
+                ("Ctrl+P", crate::i18n::tr("Imprimer (note ou fichier affiché)")),
+                ("Ctrl+,", crate::i18n::tr("Réglages")),
+                (crate::i18n::tr("Échap"), crate::i18n::tr("Fermer les réglages")),
             ] {
                 ui.label(
                     egui::RichText::new(crate::platform::shortcut_label(k)).monospace().size(13.0).color(t.accent_text),
@@ -607,11 +628,11 @@ mod desktop {
     #[cfg(target_os = "linux")]
     pub fn associate_markdown() -> String {
         let Some(apps) = dirs::data_dir().map(|d| d.join("applications")) else {
-            return tr("Dossier des applications introuvable").to_string();
+            return tr("Dossier des apps introuvable").to_string();
         };
         let exe = match std::env::current_exe() {
             Ok(e) => e,
-            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
+            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
         };
         let icon = crate::model::Library::data_dir().join("grassfield-notes.png");
         let _ = std::fs::create_dir_all(crate::model::Library::data_dir());
@@ -625,7 +646,7 @@ mod desktop {
         if let Err(e) =
             std::fs::create_dir_all(&apps).and_then(|_| std::fs::write(apps.join("grassfield-notes.desktop"), desktop))
         {
-            return trf("Association impossible : {e}", &[("e", &e)]);
+            return trf("Association impossible : {e}", &[("e", &e)]);
         }
         let mut ok = true;
         for mime in ["text/markdown", "text/x-markdown"] {
@@ -637,9 +658,9 @@ mod desktop {
         }
         let _ = std::process::Command::new("update-desktop-database").arg(&apps).status();
         if ok {
-            tr("Les fichiers .md s'ouvriront désormais avec Grassfield Notes").to_string()
+            tr("Les fichiers .md s’ouvriront désormais avec Grassfield Notes").to_string()
         } else {
-            tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
+            tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
         }
     }
 
@@ -649,7 +670,7 @@ mod desktop {
     pub fn associate_markdown() -> String {
         let exe = match std::env::current_exe() {
             Ok(e) => e.display().to_string(),
-            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
+            Err(e) => return trf("Association impossible : {e}", &[("e", &e)]),
         };
         let open_cmd = format!("\"{exe}\" \"%1\"");
         let icon = format!("\"{exe}\",0");
@@ -688,10 +709,10 @@ mod desktop {
                 .map(|s| s.success())
                 .unwrap_or(false);
             if !ok {
-                return trf("Association impossible : {e}", &[("e", &k[0])]);
+                return trf("Association impossible : {e}", &[("e", &k[0])]);
             }
         }
-        tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
+        tr("Raccourci créé ; choisissez Grassfield Notes dans « Ouvrir avec » si besoin").to_string()
     }
 
     /// macOS opens documents through system events the app can't receive yet,

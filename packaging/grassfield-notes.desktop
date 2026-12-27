@@ -1,11 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Grassfield Notes
+GenericName=Notes
 Comment=Notes and Markdown files
 Comment[fr]=Notes et fichiers Markdown
 Exec=grassfield-notes %F
 Icon=grassfield-notes
 Terminal=false
 Categories=Office;TextEditor;
+Keywords=notes;notepad;markdown;text;
+Keywords[fr]=notes;bloc-notes;markdown;texte;notepad;
 MimeType=text/markdown;text/x-markdown;
 StartupWMClass=grassfield-notes

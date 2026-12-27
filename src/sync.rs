@@ -23,6 +23,7 @@
 //!   atomic rename (a link at that name is replaced, never written through), and the
 //!   folders written into are checked to be real folders first.
 
+use crate::i18n::{trf, trn};
 use crate::model::{fingerprint, now, Attachment, Library, Note, SyncBase, SyncSettings};
 use crate::safefs::{self, Links};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -120,7 +121,7 @@ impl Job {
             Err(TryRecvError::Empty) => None,
             // the sync thread ended without an answer: never wait for it forever
             Err(TryRecvError::Disconnected) => Some(Outcome {
-                message: crate::i18n::tr("La synchronisation s'est arrêtée sans terminer. Réessayez.").into(),
+                message: crate::i18n::tr("La synchronisation s’est arrêtée sans terminer. Réessayez.").into(),
                 ..Default::default()
             }),
         }
@@ -348,7 +349,7 @@ fn explain(err: &str, url: &str) -> String {
     {
         let host = url.split('@').nth(1).and_then(|h| h.split([':', '/']).next()).unwrap_or("github.com");
         return crate::i18n::trf(
-            "La clé du serveur {host} n'est pas encore connue de cet ordinateur. Ouvrez un terminal, lancez « ssh -T git@{host} », vérifiez que l'empreinte affichée est celle publiée par le service, répondez « yes », puis synchronisez de nouveau.",
+            "La clé du serveur {host} n’est pas encore connue de cet ordinateur. Ouvrez un terminal, lancez « ssh -T git@{host} », vérifiez que l’empreinte affichée est celle publiée par le service, répondez « yes », puis synchronisez de nouveau.",
             &[("host", &host)],
         );
     }
@@ -382,7 +383,7 @@ impl std::fmt::Display for GitError {
             GitError::Missing(e) => {
                 f.write_str(&crate::i18n::trf("git est introuvable sur cet ordinateur ({e})", &[("e", e)]))
             }
-            GitError::Timeout => f.write_str(crate::i18n::tr("git ne répond plus : l'opération a été arrêtée")),
+            GitError::Timeout => f.write_str(crate::i18n::tr("git ne répond plus : l’opération a été arrêtée")),
             GitError::Failed(e) => f.write_str(e.trim()),
         }
     }
@@ -1016,7 +1017,7 @@ pub(crate) fn run(inp: Input) -> Outcome {
     let settings = &inp.settings;
     let fail = |m: String| Outcome { message: m, ..Default::default() };
     if settings.repo_url.trim().is_empty() {
-        return fail(crate::i18n::tr("Indiquez d'abord l'adresse du dépôt GitHub.").into());
+        return fail(crate::i18n::tr("Indiquez d’abord l’adresse du dépôt GitHub.").into());
     }
     let mut loaded = None;
     let mut token = settings.token.trim().to_string();
@@ -1028,7 +1029,7 @@ pub(crate) fn run(inp: Input) -> Outcome {
             }
             Err(e) => {
                 return fail(crate::i18n::trf(
-                    "Le jeton n'a pas pu être lu dans le trousseau du système : {e}",
+                    "Le jeton n’a pas pu être lu dans le Coffre du système : {e}",
                     &[("e", &e)],
                 ))
             }
@@ -1040,19 +1041,19 @@ pub(crate) fn run(inp: Input) -> Outcome {
     let auth = match remote_kind(&url) {
         RemoteKind::Https(host) if !token.is_empty() => match TokenFile::create(&token) {
             Ok(file) => Auth { token: token.clone(), host, file: Some(file) },
-            Err(e) => return fail(crate::i18n::trf("Le jeton n'a pas pu être transmis à git : {e}", &[("e", &e)])),
+            Err(e) => return fail(crate::i18n::trf("Le jeton n’a pas pu être transmis à git : {e}", &[("e", &e)])),
         },
         RemoteKind::Https(_) | RemoteKind::Ssh | RemoteKind::Local => Auth { token: String::new(), host: String::new(), file: None },
         RemoteKind::Refused(scheme) => {
             return fail(crate::i18n::trf(
-                "Adresse refusée ({0}://) : seules les adresses https:// et SSH (git@…) sont acceptées, pour que vos notes et votre jeton ne circulent jamais en clair.",
+                "Adresse refusée ({0}://) : seules les adresses https:// et SSH (git@…) sont acceptées, pour que vos notes et votre jeton ne circulent jamais en clair.",
                 &[("0", &scheme)],
             ))
         }
     };
     let branch = settings.branch().to_string();
     if !safe_branch(&branch) {
-        return fail(crate::i18n::trf("Nom de branche invalide : {0}", &[("0", &branch)]));
+        return fail(crate::i18n::trf("Nom de branche invalide : {0}", &[("0", &branch)]));
     }
     let dir = repo_dir();
     let (mut repaired, mut resent) = (false, 0);
@@ -1101,13 +1102,13 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
         })
     };
     std::fs::create_dir_all(dir).map_err(|e| {
-        Stop::Fail(crate::i18n::trf("Dossier de synchronisation impossible à créer : {e}", &[("e", &e)]))
+        Stop::Fail(crate::i18n::trf("Dossier de synchronisation impossible à créer : {e}", &[("e", &e)]))
     })?;
     if !dir.join(".git").exists() {
-        local("git init a échoué : {e}", &["init", "-q"])?;
+        local("git init a échoué : {e}", &["init", "-q"])?;
     }
     remove_old_locks(dir);
-    const READ: &str = "Lecture du dépôt impossible : {e}";
+    const READ: &str = "Lecture du dépôt impossible : {e}";
     local(READ, &["rev-parse", "--is-inside-work-tree"])?;
     let _ = git(dir, &["config", "user.name", "Grassfield Notes"], auth);
     let _ = git(dir, &["config", "user.email", "grassfield-notes@localhost"], auth);
@@ -1119,7 +1120,7 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
     // "--" keeps an address or branch from ever being read as a git option
     let head = format!("refs/heads/{branch}");
     let connect = |e: GitError| {
-        Stop::Fail(crate::i18n::trf("Connexion au dépôt impossible : {0}", &[("0", &explain(&e.to_string(), url))]))
+        Stop::Fail(crate::i18n::trf("Connexion au dépôt impossible : {0}", &[("0", &explain(&e.to_string(), url))]))
     };
     // asked rather than guessed from an error message, which depends on git's language
     let exists = !git(dir, &["ls-remote", "-q", "--", url, &head], auth).map_err(connect)?.trim().is_empty();
@@ -1160,14 +1161,14 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
     let known = inp.synced_ids.iter().filter(|id| shown(id)).count();
     if inp.mass == Mass::Ask && gone >= 3 && gone * 2 >= known {
         let message = crate::i18n::trf(
-            "Synchronisation en pause : {n} notes sur {all} ne sont plus dans le dépôt.",
+            "Synchronisation en pause : {n} notes sur {all} ne sont plus dans le dépôt.",
             &[("n", &gone), ("all", &known)],
         );
         return Ok(Outcome { message, ask: Some(gone), ..Default::default() });
     }
 
     let aside = write_repo(dir, &plan, &remote, inp)
-        .map_err(|e| Stop::Repair(crate::i18n::trf("Écriture impossible : {e}", &[("e", &e)])))?;
+        .map_err(|e| Stop::Repair(crate::i18n::trf("Écriture impossible : {e}", &[("e", &e)])))?;
     // only the app's own files are sent, even if a personal setting tells git to ignore some
     let mut add = vec!["add", "-A", "-f", "--"];
     for p in ["notes", "attachments", "README.md", ASIDE] {
@@ -1176,17 +1177,17 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
             add.push(p);
         }
     }
-    local("git add a échoué : {e}", &add)?;
-    let changed = !local("git add a échoué : {e}", &["diff", "--cached", "--name-only"])?.trim().is_empty();
+    local("git add a échoué : {e}", &add)?;
+    let changed = !local("git add a échoué : {e}", &["diff", "--cached", "--name-only"])?.trim().is_empty();
     if changed {
         let msg = crate::i18n::trf(
             "Synchronisation Grassfield Notes — {0}",
             &[("0", &chrono::Local::now().format("%d/%m/%Y %H:%M"))],
         );
-        local("git commit a échoué : {e}", &["commit", "-q", "-m", &msg])?;
+        local("git commit a échoué : {e}", &["commit", "-q", "-m", &msg])?;
         let refspec = format!("HEAD:{head}");
         git(dir, &["push", "-q", "--", url, &refspec], auth).map_err(|e| {
-            let msg = crate::i18n::trf("Envoi vers GitHub impossible : {0}", &[("0", &explain(&e.to_string(), url))]);
+            let msg = crate::i18n::trf("Envoi vers GitHub impossible : {0}", &[("0", &explain(&e.to_string(), url))]);
             match e {
                 GitError::Failed(t) if t.contains("rejected") || t.contains("fetch first") => Stop::Refused(msg),
                 _ => Stop::Fail(msg),
@@ -1196,19 +1197,28 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
     // only now that the repository has everything does the library change
     bring_in_attachments(dir, &plan.take);
 
-    let mut message = crate::i18n::trf(
-        "Synchronisé : {0} reçue(s), {1} mise(s) à la corbeille, {2} note(s) dans le dépôt",
-        &[("0", &(plan.upserts.len() - plan.copies.len())), ("1", &gone), ("2", &plan.notes.len())],
+    let received = plan.upserts.len() - plan.copies.len();
+    let mut message = trf(
+        "Synchronisé : {received}, {erased}, {all}",
+        &[
+            ("received", &trn(received, "{n} note reçue", "{n} notes reçues", &[])),
+            ("erased", &trn(gone, "{n} mise à la corbeille", "{n} mises à la corbeille", &[])),
+            ("all", &trn(plan.notes.len(), "{n} note dans le dépôt", "{n} notes dans le dépôt", &[])),
+        ],
     );
     if !plan.copies.is_empty() {
-        message.push_str(&crate::i18n::trf(
-            ". Modifiée(s) des deux côtés : {n}, l'autre version est gardée dans une note à part",
-            &[("n", &plan.copies.len())],
+        message.push_str(&trn(
+            plan.copies.len(),
+            ". {n} note modifiée des deux côtés : l’autre version est gardée dans une note à part",
+            ". {n} notes modifiées des deux côtés : les autres versions sont gardées dans des notes à part",
+            &[],
         ));
     }
     if !aside.is_empty() {
-        message.push_str(&crate::i18n::trf(
-            ". Fichier(s) illisible(s) mis de côté dans le dépôt : {files}",
+        message.push_str(&trn(
+            aside.len(),
+            ". Fichier illisible mis de côté dans le dépôt : {files}",
+            ". Fichiers illisibles mis de côté dans le dépôt : {files}",
             &[("files", &aside.join(", "))],
         ));
     }
@@ -1219,8 +1229,10 @@ fn attempt(dir: &Path, auth: &Auth, url: &str, branch: &str, inp: &Input) -> Res
         .map(|(_, name)| name.as_str())
         .collect();
     if !damaged.is_empty() {
-        message.push_str(&crate::i18n::trf(
-            ". Fichier(s) illisible(s) dans le dépôt : {files}",
+        message.push_str(&trn(
+            damaged.len(),
+            ". Fichier illisible dans le dépôt : {files}",
+            ". Fichiers illisibles dans le dépôt : {files}",
             &[("files", &damaged.join(", "))],
         ));
     }

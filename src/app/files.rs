@@ -1,7 +1,8 @@
 //! Standalone Markdown files: open any .md on the computer, read it, edit it in place.
 
 use super::*;
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, trf, trn};
+use crate::symbols::Symbol;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -24,7 +25,7 @@ pub(super) struct OpenFile {
     /// a save failed: tried again from this time on
     retry_at: f64,
     error: Option<String>,
-    cache: Option<(u64, egui::text::LayoutJob)>,
+    pub cache: Option<(u64, egui::text::LayoutJob)>,
     /// styling of each line, so a keystroke only restyles its line
     lines: markdown::LineCache,
     uid: u64,
@@ -131,10 +132,10 @@ pub(super) struct ConflictPrompt {
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_symlink() => {
-            return Err(tr("Le fichier a été remplacé par un lien : il n'a pas été enregistré.").to_string())
+            return Err(tr("Le fichier a été remplacé par un lien : il n’a pas été enregistré.").to_string())
         }
         Ok(m) if !m.is_file() => {
-            return Err(tr("Ce n'est plus un fichier ordinaire : il n'a pas été enregistré.").to_string())
+            return Err(tr("Ce n’est plus un fichier ordinaire : il n’a pas été enregistré.").to_string())
         }
         _ => {}
     }
@@ -161,7 +162,7 @@ pub(super) const MAX_OPEN_BYTES: u64 = 32 * 1024 * 1024;
 pub(super) fn read_text(path: &Path) -> Result<String, String> {
     let bytes = crate::safefs::read_regular(path, crate::safefs::Links::Follow, MAX_OPEN_BYTES)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    String::from_utf8(bytes).map_err(|_| trf("{name} n'est pas un fichier texte (UTF-8)", &[("name", &path.display())]))
+    String::from_utf8(bytes).map_err(|_| trf("{name} n’est pas un fichier texte (UTF-8)", &[("name", &path.display())]))
 }
 
 impl OpenFile {
@@ -366,7 +367,7 @@ impl GrassApp {
                     self.files.push(f);
                     self.active_file = Some(self.files.len() - 1);
                 }
-                Err(e) => self.notify(ctx, trf("Impossible d'ouvrir le fichier : {e}", &[("e", &e)])),
+                Err(e) => self.notify(ctx, trf("Impossible d’ouvrir le fichier : {e}", &[("e", &e)])),
             }
         }
     }
@@ -429,8 +430,8 @@ impl GrassApp {
             None => export::export_note_with(&note, fmt, &Self::export_dir(), &f.dir()),
         };
         let msg = match res {
-            Ok(p) => trf("Exporté : {0}", &[("0", &p.display())]),
-            Err(e) => trf("Export impossible : {e}", &[("e", &e)]),
+            Ok(p) => trf("Exporté : {0}", &[("0", &p.display())]),
+            Err(e) => trf("Export impossible : {e}", &[("e", &e)]),
         };
         self.notify(ctx, msg);
     }
@@ -484,17 +485,17 @@ impl GrassApp {
             ui.set_max_width(480.0);
             let failed = prompt.failed;
             let title = if failed {
-                trf("« {name} » n'a pas pu être enregistré", &[("name", &name)])
+                trf("« {name} » n’a pas pu être enregistré", &[("name", &name)])
             } else {
-                trf("« {name} » a été modifié par un autre programme pendant que vous le modifiiez ici.", &[("name", &name)])
+                trf("« {name} » a été modifié par un autre programme pendant que vous le modifiiez ici.", &[("name", &name)])
             };
             let what = if failed {
                 trf(
-                    "{e}\nVos changements n'existent que dans cette fenêtre. « Enregistrer sous… » les garde dans un autre fichier.",
+                    "{e}\nVos changements n’existent que dans cette fenêtre. « Enregistrer sous… » les garde dans un autre fichier.",
                     &[("e", &self.files[i].error.clone().unwrap_or_default())],
                 )
             } else {
-                tr("Quelle version garder ? « Enregistrer sous… » garde les deux : votre version va dans un nouveau fichier.").to_string()
+                tr("Quelle version garder ? « Enregistrer sous… » garde les deux : votre version va dans un nouveau fichier.").to_string()
             };
             ui.label(egui::RichText::new(title).font(FontId::new(16.0, FontFamily::Name("bold".into()))).color(t.text));
             ui.add_space(4.0);
@@ -549,7 +550,7 @@ impl GrassApp {
                     true
                 }
                 Err(e) => {
-                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                    self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
                     false
                 }
             },
@@ -591,7 +592,7 @@ impl GrassApp {
                 self.after_conflict(ctx, i, prompt.then);
             }
             Err(e) => {
-                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+                self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
                 self.conflict_prompt = Some(prompt);
             }
         }
@@ -663,7 +664,7 @@ impl GrassApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(1500));
         }
         for e in errors {
-            self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
+            self.notify(ctx, trf("Fichier non enregistré : {e}", &[("e", &e)]));
         }
     }
 
@@ -708,7 +709,7 @@ impl GrassApp {
             if let Some(id) = self.add_text_to_library(ctx, &text, &dir) {
                 self.filter = Filter::All;
                 self.selected = Some(id);
-                self.notify(ctx, trf("« {name} » ajouté à vos notes", &[("name", &name)]));
+                self.notify(ctx, trf("« {name} » ajouté à vos notes", &[("name", &name)]));
             }
         } else if self.other_instance {
             // the window that owns the library picks it up within a few seconds
@@ -719,9 +720,9 @@ impl GrassApp {
                     .ok()
                     .is_some_and(|s| crate::safefs::write_atomic(&path, &s, 0o600).is_ok());
             let msg = if ok {
-                trf("« {name} » envoyé à vos notes dans l'autre fenêtre", &[("name", &name)])
+                trf("« {name} » envoyé à vos notes dans l’autre fenêtre", &[("name", &name)])
             } else {
-                tr("Impossible d'ajouter le fichier à vos notes").to_string()
+                tr("Impossible d’ajouter le fichier à vos notes").to_string()
             };
             self.notify(ctx, msg);
         }
@@ -776,7 +777,7 @@ impl GrassApp {
         }
         if added > 0 {
             self.save_now();
-            self.notify(ctx, trf("{n} fichier(s) ajouté(s) à vos notes", &[("n", &added)]));
+            self.notify(ctx, trn(added, "{n} fichier ajouté à vos notes", "{n} fichiers ajoutés à vos notes", &[]));
         }
         if unreadable > 0 {
             self.notify(
@@ -812,7 +813,7 @@ impl GrassApp {
     pub(super) fn add_pictures_to_file(&mut self, ctx: &egui::Context, i: usize, pics: Vec<PathBuf>) {
         // a picture added to a file that cannot be saved would be lost with it
         if self.files[i].read_only || self.files[i].error.is_some() {
-            self.notify(ctx, tr("Ce fichier ne peut pas être modifié : l'image n'a pas été ajoutée."));
+            self.notify(ctx, tr("Ce fichier ne peut pas être modifié : l’image n’a pas été ajoutée."));
             return;
         }
         let dir = self.files[i].dir();
@@ -828,7 +829,7 @@ impl GrassApp {
                     k += 1;
                 }
                 if let Err(e) = std::fs::copy(&p, &dst) {
-                    self.notify(ctx, trf("Impossible de joindre {0} : {e}", &[("0", &p.display()), ("e", &e)]));
+                    self.notify(ctx, trf("Impossible de joindre {0} : {e}", &[("0", &p.display()), ("e", &e)]));
                     continue;
                 }
                 dst
@@ -879,70 +880,62 @@ impl GrassApp {
         let mut export_fmt: Option<Format> = None;
         let mut toggle_reading = false;
         egui::Panel::top("file-top")
-            .frame(egui::Frame::new().fill(t.list_bg).inner_margin(Margin::symmetric(12, 8)))
+            .frame(egui::Frame::new().fill(t.list_bg).inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 8 }))
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .button(tr("‹  Mes notes"))
-                        .on_hover_text(tr("Revenir à la bibliothèque (les fichiers restent ouverts)"))
-                        .clicked()
-                    {
+                let room = chrome::bar(ui, &t, chrome::Column { first: true, last: true, margin: 0.0 });
+                let mut bar = ui.new_child(
+                    egui::UiBuilder::new().max_rect(room).layout(Layout::left_to_right(Align::Center)).id_salt("tabs"),
+                );
+                {
+                    let ui = &mut bar;
+                    let back = tr("Revenir à la bibliothèque (les fichiers restent ouverts)");
+                    let ways = [
+                        chrome::Tool::new(Symbol::ChevronLeft, back),
+                        chrome::Tool::new(Symbol::Plus, tr("Ouvrir un fichier Markdown (Ctrl+O)")),
+                    ];
+                    let answers = chrome::group(ui, &t, &ways);
+                    if answers[0].clicked() {
                         self.active_file = None;
                     }
-                    ui.add_space(8.0);
-                    // tabs
-                    for (k, f) in self.files.iter().enumerate() {
-                        let mut label = f.name();
-                        if f.dirty() {
-                            label.push_str(" •");
-                        }
-                        let sel = k == i;
-                        egui::Frame::new()
-                            .fill(if sel { t.editor_bg } else { Color32::TRANSPARENT })
-                            .stroke(Stroke::new(1.0, if sel { t.border } else { Color32::TRANSPARENT }))
-                            .corner_radius(6.0)
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    let r = ui.add(
-                                        egui::Label::new(egui::RichText::new(label).color(if sel {
-                                            t.text
-                                        } else {
-                                            t.muted
-                                        }))
-                                        .sense(Sense::click()),
-                                    );
-                                    if r.on_hover_text(f.path.display().to_string()).clicked() {
-                                        self.active_file = Some(k);
-                                    }
-                                    if ui
-                                        .add(
-                                            egui::Button::new(egui::RichText::new("✖").size(10.0).color(t.muted))
-                                                .frame(false),
-                                        )
-                                        .on_hover_text(tr("Fermer (Ctrl+W)"))
-                                        .clicked()
-                                    {
-                                        close_tab = Some(k);
-                                    }
-                                });
-                            });
-                    }
-                    if ui
-                        .add(egui::Button::new(egui::RichText::new("+").size(16.0).color(t.accent_text)).frame(false))
-                        .on_hover_text(tr("Ouvrir un fichier Markdown (Ctrl+O)"))
-                        .clicked()
-                    {
+                    if answers[1].clicked() {
                         self.actions.push(Action::PickFiles(Purpose::OpenFile));
                     }
-                });
-                ui.add_space(4.0);
+                    // the open files: many of them scroll sideways, the bar keeps its height
+                    egui::ScrollArea::horizontal()
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .show(ui, |ui| {
+                            for (k, f) in self.files.iter().enumerate() {
+                                let mut label = f.name();
+                                if f.dirty() {
+                                    label.push_str(" •");
+                                }
+                                let sel = k == i;
+                                egui::Frame::new()
+                                    .fill(if sel { t.text.gamma_multiply(0.08) } else { Color32::TRANSPARENT })
+                                    .corner_radius(13.0)
+                                    .inner_margin(Margin { left: 12, right: 2, top: 1, bottom: 1 })
+                                    .show(ui, |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.set_max_height(24.0);
+                                        let ink = if sel { t.text } else { t.muted };
+                                        let name = egui::Label::new(egui::RichText::new(label).color(ink));
+                                        let r = ui.add(name.selectable(false).sense(Sense::click()));
+                                        if r.on_hover_text(f.path.display().to_string()).clicked() {
+                                            self.active_file = Some(k);
+                                        }
+                                        if chrome::small(ui, &t, Symbol::CloseGlyph, tr("Fermer (Ctrl+W)")).clicked() {
+                                            close_tab = Some(k);
+                                        }
+                                    });
+                            }
+                        });
+                }
                 let (path_s, dir, ro, dirty) = {
                     let f = &self.files[i];
                     (f.path.display().to_string(), f.dir(), f.read_only, f.dirty().then_some(f.error.is_some()))
                 };
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(path_s).size(12.0).color(t.muted));
+                    ui.add_space(16.0);
                     let status = if ro {
                         tr("Lecture seule")
                     } else if dirty == Some(true) {
@@ -952,9 +945,29 @@ impl GrassApp {
                     } else {
                         tr("Enregistré")
                     };
-                    ui.label(egui::RichText::new(format!("· {status}")).size(12.0).color(t.muted));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.menu_button(tr("📤  Exporter"), |ui| {
+                        ui.add_space(16.0);
+                        let (symbol, label, tip) = if self.file_reading {
+                            (Symbol::Pencil, tr("Modifier"), tr("Passer en mode édition"))
+                        } else {
+                            (Symbol::Book, tr("Lecture"), tr("Masquer les symboles Markdown et lire tranquillement"))
+                        };
+                        ui.add_enabled_ui(!ro || !self.file_reading, |ui| {
+                            if chrome::button(ui, &t, Some(symbol), label, true).on_hover_text(tip).clicked() {
+                                toggle_reading = true;
+                            }
+                        });
+                        ui.add_enabled_ui(self.persist || self.other_instance, |ui| {
+                            let tip = tr("Copier ce fichier dans Grassfield Notes, avec ses images");
+                            let add = chrome::button(ui, &t, Some(Symbol::Download), tr("Ajouter à mes notes"), false);
+                            action_add = add.on_hover_text(tip).clicked();
+                        });
+                        let folder = chrome::button(ui, &t, Some(Symbol::Folder), tr("Dossier"), false);
+                        if folder.on_hover_text(tr("Ouvrir le dossier du fichier")).clicked() {
+                            let _ = crate::platform::open_path(&dir);
+                        }
+                        let out = chrome::button(ui, &t, Some(Symbol::Export), tr("Exporter"), false);
+                        egui::Popup::menu(&out).show(|ui| {
                             for fmt in export::ALL {
                                 if ui.button(fmt.label()).clicked() {
                                     export_fmt = Some(fmt);
@@ -962,28 +975,11 @@ impl GrassApp {
                                 }
                             }
                         });
-                        if ui.button(tr("📂  Dossier")).on_hover_text(tr("Ouvrir le dossier du fichier")).clicked() {
-                            let _ = crate::platform::open_path(&dir);
-                        }
-                        let can_add = self.persist || self.other_instance;
-                        if ui
-                            .add_enabled(can_add, egui::Button::new(tr("📥  Ajouter à mes notes")))
-                            .on_hover_text(tr("Copier ce fichier dans Grassfield Notes, avec ses images"))
-                            .clicked()
-                        {
-                            action_add = true;
-                        }
-                        let (label, tip) = if self.file_reading {
-                            (tr("✏  Modifier"), tr("Passer en mode édition"))
-                        } else {
-                            (tr("📖  Lecture"), tr("Masquer les symboles Markdown et lire tranquillement"))
-                        };
-                        let b = egui::Button::new(egui::RichText::new(label).color(Color32::WHITE))
-                            .fill(t.accent)
-                            .stroke(Stroke::NONE);
-                        if ui.add_enabled(!ro || !self.file_reading, b).on_hover_text(tip).clicked() {
-                            toggle_reading = true;
-                        }
+                        // the path takes what is left, its end shortened
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            let line = egui::RichText::new(format!("{path_s} · {status}")).size(12.0).color(t.muted);
+                            ui.add(egui::Label::new(line).truncate());
+                        });
                     });
                 });
             });
@@ -1000,7 +996,7 @@ impl GrassApp {
         }
         if let Some(fmt) = export_fmt {
             if self.export_panel.is_some() {
-                self.notify(&ctx, tr("Un export attend déjà que vous choisissiez où l'enregistrer."));
+                self.notify(&ctx, tr("Un export attend déjà que vous choisissiez où l’enregistrer."));
             } else if self.screenshot.is_none() && crate::portal::available() {
                 let name = export::file_name(&self.files[i].as_note(), fmt);
                 let rx = crate::portal::ask(
@@ -1022,7 +1018,7 @@ impl GrassApp {
             (f.conflict, gone.or_else(|| f.error.clone()), f.read_only)
         };
         if err.is_none() && self.files[i].plain {
-            err = Some(tr("Ce fichier est trop volumineux pour être modifié ici : il s'ouvre en lecture seule, sans mise en forme.").to_string());
+            err = Some(tr("Ce fichier est trop volumineux pour être modifié ici : il s’ouvre en lecture seule, sans mise en forme.").to_string());
         }
         if conflict || err.is_some() {
             egui::Frame::new().fill(t.highlight_bg.gamma_multiply(0.6)).inner_margin(Margin::symmetric(16, 8)).show(
@@ -1076,6 +1072,7 @@ impl GrassApp {
             font: settings.editor_font,
             dim_markup: settings.dim_markup,
             spacing: settings.line_spacing,
+            letter: markdown::letter_width(&ctx, settings.font_size),
         };
         let mut open_pic: Option<String> = None;
         let mut clicked_box: Option<usize> = None;
@@ -1083,7 +1080,17 @@ impl GrassApp {
         let mut edited = false;
         let f = &mut self.files[i];
         let editor_id = Id::unique(("file-editor", f.uid));
+        // Tab goes from cell to cell in a table
+        if !reading {
+            if let Some((at, _)) = textedit::saved_selection(&ctx, editor_id) {
+                if textedit::table_tab(&ctx, editor_id, &mut f.text, at).is_some() {
+                    edited = true;
+                }
+            }
+        }
+        let view = ui.available_height();
         egui::ScrollArea::vertical().id_salt(("file-scroll", f.uid)).auto_shrink([false, false]).show(ui, |ui| {
+            let blank = ui.interact(ui.clip_rect(), editor_id.with("blank"), Sense::CLICK);
             let avail = ui.available_width();
             let pad = if avail < 520.0 { 16.0 } else { 40.0 };
             let w = settings.line_width.min(avail - 2.0 * pad).max(120.0);
@@ -1096,7 +1103,8 @@ impl GrassApp {
                 img_key = img_key.wrapping_mul(31).wrapping_add(h.to_bits() as u64 ^ name.len() as u64);
             }
             let style_key = (
-                settings.theme,
+                t.editor_bg,
+                t.accent,
                 settings.font_size.to_bits(),
                 settings.editor_font as u8,
                 settings.dim_markup,
@@ -1130,7 +1138,8 @@ impl GrassApp {
                     };
                     ui.fonts_mut(|fo| fo.layout_job(job))
                 };
-                let min_h = (ui.available_height() - 40.0).max(200.0);
+                // (what the margins and the spacing leave: a short note does not scroll)
+                let min_h = (view - 28.0 - 40.0 - 16.0).max(200.0);
                 let selection_before = textedit::saved_selection(ui.ctx(), editor_id);
                 let out = if reading {
                     // selectable but not editable
@@ -1154,8 +1163,12 @@ impl GrassApp {
                         .show(ui)
                 };
                 let resp = out.response.response.clone();
+                textedit::name_field(ui.ctx(), editor_id, tr("Texte du fichier"));
                 if resp.changed() {
                     edited = true;
+                }
+                if !reading {
+                    textedit::click_in_the_blank(ui.ctx(), &blank, editor_id, &out);
                 }
                 let selection = textedit::keep_selection_on_right_click(ui.ctx(), editor_id, selection_before, &out)
                     .or_else(|| out.cursor_range.map(|r| r.as_sorted_char_range()).map(|r| (r.start.0, r.end.0)))
@@ -1214,7 +1227,7 @@ impl GrassApp {
                 }
                 LinkAction::Ask(req) => self.pending_open = Some(req),
                 LinkAction::Unsupported => {
-                    self.notify(&ctx, trf("Ce type de lien n'est pas pris en charge : {0}", &[("0", &target)]))
+                    self.notify(&ctx, trf("Ce type de lien n’est pas pris en charge : {0}", &[("0", &target)]))
                 }
                 LinkAction::Nothing => {}
             }

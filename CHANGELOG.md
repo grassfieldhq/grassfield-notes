@@ -6,6 +6,34 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Notes are never lost
+- The screen shown when the library cannot be read says how many notes can be found again, and offers *Get my notes back*: every note that can be read in the file, and those of the last good copy. *Try again*, *Open the folder* and *Start a new notebook* stay. A library file that has disappeared is said the same way.
+- A copy of the library is kept for each of the last three days you opened it (`copies/`). A note erased for good is taken out of them too.
+- Notes lost with a damaged library come back from the sync repository, instead of being erased there.
+
+### Changed
+- **The window takes Grassfield's form.** Two new themes, Grassfield light and Grassfield dark, are the default: they follow the desktop's appearance, and in a Grassfield session its accent colour and contrast (XDG Settings portal). A library still on the first theme, the former default, follows too; a theme you chose is kept. The 28 other themes stay in *Settings → Appearance*.
+- Inter for the interface and Fraunces for the titles, from the system's fonts (none ships with the app); the former fonts are the fallback.
+- One bar at the top of the window. In a Grassfield session the app draws it, with the window's buttons in Grassfield's capsule; elsewhere the desktop's title bar stays.
+- The toolbar's buttons are grouped in capsules, and every icon is drawn as lines (`assets/symbols`): no more emoji in buttons, lists and menus.
+- A new app icon, a notebook on red earth. The former one stays in *Settings → App icon* ("Prairie").
+- French says *Réglages* and *Coffre* (the system's vault for passwords; in Grassfield, *Coffre* and *Vault* alone), with typographic apostrophes and spaces; counts are written "1 note", "3 notes".
+- The time is written with AM and PM where the rest of the screen writes it so (Grassfield's clock setting, else the computer's region).
+- Search heeds neither accents nor capitals: `elodie` finds *Élodie*.
+- A click in the blank under or beside a note's text writes there.
+
+### Added
+- Tables: columns in line in the editor, `Tab` from cell to cell, *Insert a table*, and real tables in every export.
+- *Print…* (`Ctrl+P`), through the system's Print panel. The PDF made for it is removed once the panel has answered.
+- The app's menus in the desktop's menu bar (Grassfield, KDE): File, Edit, Format, Note and View, with their shortcuts and ticks.
+- Screen readers read the window: its buttons, its list and what is typed. Every row and button has a name, and a ring shows what the keyboard is on.
+- The desktop entry has a generic name and keywords: « bloc-notes », « notepad » and « texte » find the app.
+
+### Security
+- Releases: only the job that publishes may write to the repository, every action is pinned to a commit, and each program carries a signed statement of its origin. `cargo audit` runs with every change; `serde_json` 1.0.157.
+
+## [1.1.0]
+
+### Notes are never lost
 Fixes for the audit of the whole app of December 2026.
 - A library that cannot be read (permissions, a damaged file, a newer version) is reported on its own screen and left as it is. The sample notes never replace it.
 - A failed save stays marked as unsaved, is tried again, and a banner says why. Closing the window asks first.

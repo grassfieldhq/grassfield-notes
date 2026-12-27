@@ -1,4 +1,5 @@
-//! Original colour themes for Grassfield Notes.
+//! Colour themes: Grassfield's own light and dark (the default, following the desktop's
+//! appearance and accent), and the app's original ones.
 
 use eframe::egui::Color32;
 
@@ -23,11 +24,19 @@ pub struct Theme {
     pub code_bg: Color32,
     pub tag_bg: Color32,
     pub selection: Color32,
+    /// a selected row, in the window in use
+    pub row: Color32,
+    pub row_ink: Color32,
+    /// text and symbols on the accent
+    pub on_accent: Color32,
 }
 
 const fn c(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
+
+/// Stands for "worked out from the others" in the table below.
+const NONE: Color32 = Color32::TRANSPARENT;
 
 const BASE: &[Theme] = &[
     Theme {
@@ -50,6 +59,9 @@ const BASE: &[Theme] = &[
         code_bg: c(0xF0F2EC),
         tag_bg: c(0xE2F0DF),
         selection: c(0xCFE6C7),
+        row: NONE,
+        row_ink: NONE,
+        on_accent: NONE,
     },
     Theme {
         name: "Rosée",
@@ -71,6 +83,9 @@ const BASE: &[Theme] = &[
         code_bg: c(0xF1EDE3),
         tag_bg: c(0xE5EEDB),
         selection: c(0xD9E8CD),
+        row: NONE,
+        row_ink: NONE,
+        on_accent: NONE,
     },
     Theme {
         name: "Sous-bois",
@@ -92,6 +107,9 @@ const BASE: &[Theme] = &[
         code_bg: c(0x2B342E),
         tag_bg: c(0x2F4434),
         selection: c(0x35523C),
+        row: NONE,
+        row_ink: NONE,
+        on_accent: NONE,
     },
     Theme {
         name: "Nuit d'été",
@@ -113,6 +131,9 @@ const BASE: &[Theme] = &[
         code_bg: c(0x29303B),
         tag_bg: c(0x283F35),
         selection: c(0x2F4A40),
+        row: NONE,
+        row_ink: NONE,
+        on_accent: NONE,
     },
     Theme {
         name: "Graphite",
@@ -134,6 +155,9 @@ const BASE: &[Theme] = &[
         code_bg: c(0x303030),
         tag_bg: c(0x34402A),
         selection: c(0x3E4C33),
+        row: NONE,
+        row_ink: NONE,
+        on_accent: NONE,
     },
     Theme {
         name: "Papier",
@@ -155,6 +179,9 @@ const BASE: &[Theme] = &[
         code_bg: c(0xF3F3F3),
         tag_bg: c(0xE3F1E1),
         selection: c(0xCDE5C8),
+        row: NONE,
+        row_ink: NONE,
+        on_accent: NONE,
     },
 ];
 
@@ -193,6 +220,9 @@ fn derive(name: &'static str, dark: bool, dark_sidebar: bool, tint: u32, accent:
             code_bg: mix(editor, white, 0.06),
             tag_bg: mix(editor, accent, 0.22),
             selection: mix(editor, accent, 0.35),
+            row: NONE,
+            row_ink: NONE,
+            on_accent: NONE,
         }
     } else {
         let editor = mix(white, tint, 0.04);
@@ -224,11 +254,152 @@ fn derive(name: &'static str, dark: bool, dark_sidebar: bool, tint: u32, accent:
             code_bg: mix(editor, tint, 0.1),
             tag_bg: mix(editor, accent, 0.15),
             selection: mix(editor, accent, 0.28),
+            row: NONE,
+            row_ink: NONE,
+            on_accent: NONE,
         }
     }
 }
 
-/// Every theme: the six hand-made ones followed by 22 derived ones (28 in all).
+/// Where Grassfield's light and dark themes are in `all()`: after the others, so that the
+/// number a library saved still names the same theme.
+pub const GRASSFIELD_LIGHT: usize = 28;
+pub const GRASSFIELD_DARK: usize = 29;
+
+/// The accent colours of Grassfield (`color.accentLight`, `color.accentInkLight`,
+/// `color.accentDark`, `color.selectionDark` of its design tokens).
+struct Accent {
+    light: u32,
+    /// text in the accent, on a light window
+    light_ink: u32,
+    light_on: u32,
+    dark: u32,
+    dark_on: u32,
+    /// a selected row on a dark window, and its text
+    dark_row: u32,
+    dark_row_ink: u32,
+}
+
+const W: u32 = 0xFFFFFF;
+#[rustfmt::skip]
+const ACCENTS: [Accent; 9] = [
+    // Grassfield green
+    Accent { light: 0x27723F, light_ink: 0x27723F, light_on: W, dark: 0x52AE71, dark_on: 0x06240F, dark_row: 0x2F804B, dark_row_ink: W },
+    // blue
+    Accent { light: 0x1F5FCC, light_ink: 0x1F5FCC, light_on: W, dark: 0x709FFD, dark_on: 0x06182E, dark_row: 0x2A6CDF, dark_row_ink: W },
+    // purple
+    Accent { light: 0x7A3FC4, light_ink: 0x7A3FC4, light_on: W, dark: 0xB48CF2, dark_on: 0x1E0A3A, dark_row: 0x8B57CB, dark_row_ink: W },
+    // pink
+    Accent { light: 0xC2306F, light_ink: 0xC2306F, light_on: W, dark: 0xF479A7, dark_on: 0x3A0820, dark_row: 0xCD3375, dark_row_ink: W },
+    // red
+    Accent { light: 0xC0302A, light_ink: 0xC0302A, light_on: W, dark: 0xF2766E, dark_on: 0x3A0804, dark_row: 0xCA3C2D, dark_row_ink: W },
+    // orange
+    Accent { light: 0x964D08, light_ink: 0x964D08, light_on: W, dark: 0xFEA242, dark_on: 0x331800, dark_row: 0xB05A09, dark_row_ink: W },
+    // yellow
+    Accent { light: 0xDCAE16, light_ink: 0x816500, light_on: 0x241C00, dark: 0xF2D14B, dark_on: 0x2B2300, dark_row: 0xDCAE16, dark_row_ink: 0x241C00 },
+    // green
+    Accent { light: 0x77B335, light_ink: 0x467427, light_on: 0x10240A, dark: 0x8BD34E, dark_on: 0x10240A, dark_row: 0x77B335, dark_row_ink: 0x10240A },
+    // graphite
+    Accent { light: 0x5C616B, light_ink: 0x5C616B, light_on: W, dark: 0xA0A4AE, dark_on: 0x121316, dark_row: 0x6C717D, dark_row_ink: W },
+];
+
+/// The accent of Grassfield nearest to the colour the desktop gives.
+fn nearest(rgb: [f32; 3]) -> &'static Accent {
+    let far = |hex: u32| {
+        let k = c(hex);
+        [k.r(), k.g(), k.b()].iter().zip(rgb).map(|(a, b)| (*a as f32 / 255.0 - b).powi(2)).sum::<f32>()
+    };
+    let distance = |a: &Accent| far(a.light).min(far(a.dark));
+    ACCENTS.iter().min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(&ACCENTS[0])
+}
+
+/// Grassfield's window colours (`color.light` and `color.dark` of its design tokens).
+fn grassfield(dark: bool, a: &Accent) -> Theme {
+    let (light, night) = (!dark, dark);
+    let pick = |l: u32, d: u32| c(if night { d } else { l });
+    let window = pick(0xFBFCFA, 0x1F2722); // windowBackground
+    let text = pick(0x1D1B18, 0xF8F5F0);
+    let accent = pick(a.light, a.dark);
+    Theme {
+        name: "Grassfield",
+        dark,
+        sidebar_bg: pick(0xEEF3ED, 0x1A221E), // sidebarFill
+        sidebar_text: text,
+        sidebar_muted: pick(0x55645B, 0xA3B0A7),    // windowTextSecondary
+        sidebar_selected: pick(0xD9E0DA, 0x3A4640), // inactiveSelection
+        list_bg: window,
+        list_selected: pick(0xD9E0DA, 0x3A4640),
+        editor_bg: window,
+        text,
+        muted: pick(0x55645B, 0xA3B0A7),
+        faint: mix(text, window, if light { 0.62 } else { 0.6 }),
+        accent,
+        accent_text: pick(a.light_ink, a.dark),
+        border: mix(window, text, 0.1),
+        highlight_bg: mix(window, c(0xE7C87A), if light { 0.55 } else { 0.32 }), // brand.gold
+        code_bg: pick(0xF3F6F2, 0x28322C),                                       // groupFill
+        tag_bg: mix(window, accent, 0.08),
+        selection: mix(window, accent, 0.3),
+        row: pick(a.light, a.dark_row),
+        row_ink: pick(a.light_on, a.dark_row_ink),
+        on_accent: pick(a.light_on, a.dark_on),
+    }
+}
+
+/// How much two colours stand out from each other, as WCAG 2 measures it (1 to 21).
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |k: Color32| {
+        let lin = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(k.r()) + 0.7152 * lin(k.g()) + 0.0722 * lin(k.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+impl Theme {
+    /// The colours left to be worked out from the others.
+    fn complete(mut self) -> Theme {
+        if self.on_accent == NONE {
+            let dark = c(0x10240A);
+            let white = contrast(Color32::WHITE, self.accent) >= contrast(dark, self.accent);
+            self.on_accent = if white { Color32::WHITE } else { dark };
+        }
+        if self.row == NONE {
+            self.row = self.sidebar_selected;
+            self.row_ink = self.sidebar_text;
+        }
+        self
+    }
+
+    /// A stronger outline and stronger secondary text, for a desktop that asks for contrast.
+    fn with_contrast(mut self) -> Theme {
+        self.muted = self.text;
+        self.sidebar_muted = self.sidebar_text;
+        self.border = mix(self.editor_bg, self.text, 0.45);
+        self
+    }
+}
+
+/// The theme that follows the desktop: Grassfield's light or dark, with its accent.
+pub fn automatic(look: &crate::system::Look) -> Theme {
+    let accent = look.accent.filter(|_| crate::system::grassfield()).map_or(&ACCENTS[0], nearest);
+    let t = grassfield(look.dark.unwrap_or(false), accent);
+    if look.contrast {
+        t.with_contrast()
+    } else {
+        t
+    }
+}
+
+/// Every theme: the six hand-made ones, 22 derived ones, then Grassfield's light and dark
+/// (30 in all).
 pub fn all() -> &'static [Theme] {
     static ALL: std::sync::OnceLock<Vec<Theme>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -260,11 +431,63 @@ pub fn all() -> &'static [Theme] {
         for (name, dark, ds, tint, accent) in extra {
             v.push(derive(name, dark, ds, tint, accent));
         }
-        v
+        v.push(grassfield(false, &ACCENTS[0]));
+        v.push(grassfield(true, &ACCENTS[0]));
+        v.into_iter().map(Theme::complete).collect()
     })
 }
 
 pub fn get(i: usize) -> Theme {
     let a = all();
     a[i.min(a.len() - 1)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_theme_numbers_keep_their_meaning() {
+        assert_eq!(all().len(), 30);
+        assert_eq!((all()[0].name, all()[27].name), ("Prairie", "Pistache"));
+        assert!(!all()[GRASSFIELD_LIGHT].dark && all()[GRASSFIELD_DARK].dark);
+        assert!(all()[GRASSFIELD_LIGHT..].iter().all(|t| t.name == "Grassfield"));
+    }
+
+    /// Grassfield's gate A2: 4.5:1 for texts, 3:1 for symbols, in every accent.
+    #[test]
+    fn grassfield_themes_can_be_read() {
+        for a in &ACCENTS {
+            for dark in [false, true] {
+                let t = grassfield(dark, a);
+                for (what, ink, ground) in [
+                    ("text", t.text, t.editor_bg),
+                    ("muted", t.muted, t.editor_bg),
+                    ("sidebar", t.sidebar_text, t.sidebar_bg),
+                    ("sidebar muted", t.sidebar_muted, t.sidebar_bg),
+                    ("selected row", t.row_ink, t.row),
+                    ("row of a window behind", t.sidebar_text, t.sidebar_selected),
+                    ("accent text", t.accent_text, t.editor_bg),
+                    ("tag", t.accent_text, t.tag_bg),
+                    ("on accent", t.on_accent, t.accent),
+                    ("text selected", t.text, t.selection),
+                    ("highlighted", t.text, t.highlight_bg),
+                ] {
+                    let got = contrast(ink, ground);
+                    assert!(got >= 4.5, "{what}, dark {dark}, accent {:06X}: {got:.2}", a.light);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_automatic_theme_follows_the_desktop() {
+        let look = |dark| crate::system::Look { dark, ..Default::default() };
+        assert!(!automatic(&look(None)).dark && !automatic(&look(Some(false))).dark);
+        assert!(automatic(&look(Some(true))).dark);
+        assert_eq!(nearest([0.12, 0.37, 0.8]).light, 0x1F5FCC);
+        assert_eq!(nearest([0.33, 0.68, 0.44]).light, 0x27723F);
+        let strong = automatic(&crate::system::Look { contrast: true, ..Default::default() });
+        assert!(contrast(strong.muted, strong.editor_bg) > contrast(automatic(&look(None)).muted, strong.editor_bg));
+    }
 }

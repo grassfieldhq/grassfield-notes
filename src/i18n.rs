@@ -16,6 +16,8 @@ mod table_c;
 mod table_d;
 #[path = "i18n_e.rs"]
 mod table_e;
+#[path = "i18n_f.rs"]
+mod table_f;
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -145,8 +147,8 @@ fn table() -> &'static HashMap<&'static str, Row> {
     static T: OnceLock<HashMap<&'static str, Row>> = OnceLock::new();
     T.get_or_init(|| {
         let mut m = HashMap::new();
-        for row in [table_a::ROWS, table_b::ROWS, table_c::ROWS, table_d::ROWS, table_e::ROWS].into_iter().flatten() {
-            m.insert(row[0], *row);
+        for rows in [table_a::ROWS, table_b::ROWS, table_c::ROWS, table_d::ROWS, table_e::ROWS, table_f::ROWS] {
+            m.extend(rows.iter().map(|row| (row[0], *row)));
         }
         m
     })
@@ -167,7 +169,26 @@ pub fn tr_in(l: Lang, fr: &'static str) -> &'static str {
             _ => fr,
         }
     };
-    for_platform(s)
+    for_platform(for_desktop(s))
+}
+
+/// In a Grassfield session the store of passwords has the name the system gives it.
+fn for_desktop(s: &'static str) -> &'static str {
+    if !crate::system::grassfield() {
+        return s;
+    }
+    const NAMES: [(&str, &str); 3] =
+        [("Coffre du système", "Coffre"), ("the system keyring", "your Vault"), ("System keyring", "Vault")];
+    if !NAMES.iter().any(|(from, _)| s.contains(from)) {
+        return s;
+    }
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut map = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    // (a few fixed texts: each is made once and kept)
+    map.entry(s).or_insert_with(|| {
+        let named = NAMES.iter().fold(s.to_string(), |s, (from, to)| s.replace(from, to));
+        Box::leak(named.into_boxed_str())
+    })
 }
 
 /// Shortcut names follow the system: "Ctrl+B" becomes "⌘B" on macOS.
@@ -192,6 +213,14 @@ pub fn trf_in(l: Lang, fr: &'static str, args: &[(&str, &dyn std::fmt::Display)]
         s = s.replace(&format!("{{{name}}}"), &value.to_string());
     }
     s
+}
+
+/// A text about `n` things, in its form for one or for several (`{n}` is filled in).
+pub fn trn(n: usize, one: &'static str, several: &'static str, args: &[(&str, &dyn std::fmt::Display)]) -> String {
+    let single = if lang() == Lang::Fr { n < 2 } else { n == 1 };
+    let mut all: Vec<(&str, &dyn std::fmt::Display)> = vec![("n", &n)];
+    all.extend_from_slice(args);
+    trf(if single { one } else { several }, &all)
 }
 
 /// This French text has a row in the tables.

@@ -96,6 +96,88 @@ pub(super) fn keep_selection_on_right_click(
     Some((a, b))
 }
 
+/// What a text field is, for a screen reader (it has no label beside it).
+pub(super) fn name_field(ctx: &egui::Context, id: Id, name: &str) {
+    ctx.accesskit_node_builder(id, |node| node.set_label(name));
+}
+
+/// A click beside the text or in the empty space under it: the text takes the keyboard, its
+/// caret where the text is nearest — at the end of a line, at the end of the note. Gives the
+/// caret's place.
+pub(super) fn click_in_the_blank(
+    ctx: &egui::Context,
+    blank: &egui::Response,
+    id: Id,
+    out: &egui::text_edit::TextEditOutput,
+) -> Option<usize> {
+    if blank.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::Text);
+    }
+    if !blank.clicked() {
+        return None;
+    }
+    let at = out.galley.cursor_from_pos(blank.interact_pointer_pos()? - out.galley_pos);
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::one(at)));
+    state.store(ctx, id);
+    ctx.memory_mut(|m| m.request_focus(id));
+    Some(at.index.0)
+}
+
+/// Tab (Shift+Tab: back) while the caret `at` is in a table: the next cell, its content
+/// selected (see `table::tab`). The key is taken before the text field sees it. Gives the
+/// selection.
+///
+/// Typed fast, letters and Tab come in one frame: what is typed before Tab belongs to the
+/// cell being left, so Tab and what follows it wait for the next frame.
+pub(super) fn table_tab(ctx: &egui::Context, id: Id, text: &mut String, at: usize) -> Option<(usize, usize)> {
+    if !ctx.memory(|m| m.has_focus(id)) {
+        return None;
+    }
+    let waiting = id.with("after-tab");
+    if let Some(mut first) = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Event>>(waiting)) {
+        ctx.input_mut(|i| {
+            first.append(&mut i.events);
+            i.events = first;
+        });
+    }
+    let is_tab = |e: &egui::Event| match e {
+        egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers: m, .. } => !m.command && !m.alt,
+        _ => false,
+    };
+    let edits = |e: &egui::Event| {
+        matches!(
+            e,
+            egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) | egui::Event::Key { pressed: true, .. }
+        )
+    };
+    let wait = |from: usize| {
+        let rest = ctx.input_mut(|i| i.events.split_off(from));
+        ctx.data_mut(|d| d.insert_temp(waiting, rest));
+        ctx.request_repaint();
+    };
+    let (place, back, late) = ctx.input(|i| {
+        let place = i.events.iter().position(is_tab)?;
+        let back = matches!(&i.events[place], egui::Event::Key { modifiers: m, .. } if m.shift);
+        Some((place, back, i.events[..place].iter().any(edits)))
+    })?;
+    let edit = crate::table::tab(text, at, back)?;
+    if late {
+        wait(place);
+        return None;
+    }
+    ctx.input_mut(|i| i.events.remove(place));
+    if let Some(next) = ctx.input(|i| i.events.iter().position(is_tab)) {
+        wait(next);
+    }
+    text.replace_range(edit.range, &edit.insert);
+    let (a, b) = edit.select;
+    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
+    state.store(ctx, id);
+    Some((a, b))
+}
+
 /// The right-click menu of a text field showing `text`; `selection` is the sorted char range.
 pub(super) fn context_menu(
     resp: &egui::Response,
@@ -456,7 +538,7 @@ impl GrassApp {
                 crate::i18n::tr("Image trop grande pour être collée (20 000 px de côté et 64 Mo au plus)"),
             ),
             Err(e) => self
-                .notify(ctx, crate::i18n::trf("Image non enregistrée : {e}", &[("e", &e as &dyn std::fmt::Display)])),
+                .notify(ctx, crate::i18n::trf("Image non enregistrée : {e}", &[("e", &e as &dyn std::fmt::Display)])),
         }
     }
 }
@@ -754,6 +836,88 @@ mod tests {
             "{:?}",
             out.platform_output.commands
         );
+    }
+
+    /// A click in the blank page under a short note, or beside it, writes there; Tab goes
+    /// from cell to cell in a table and stays a tab elsewhere.
+    #[test]
+    fn the_blank_page_and_the_tables_take_the_hand() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("short-note");
+        let mut text = String::from("| a | b |\n|---|---|\n| c | d |\nfin");
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>, text: &mut String| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                if let Some((at, _)) = saved_selection(ui.ctx(), id) {
+                    table_tab(ui.ctx(), id, text, at);
+                }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let blank = ui.interact(ui.clip_rect(), id.with("blank"), egui::Sense::CLICK);
+                    ui.horizontal(|ui| {
+                        ui.add_space(100.0);
+                        let out = egui::TextEdit::multiline(text).id(id).lock_focus(true).desired_width(300.0).show(ui);
+                        click_in_the_blank(ui.ctx(), &blank, id, &out);
+                    });
+                });
+            });
+            out.textures_delta.clear();
+        };
+        let click = |x: f32, y: f32, pressed: bool| egui::Event::PointerButton {
+            pos: egui::pos2(x, y),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let press =
+            |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        frame(vec![], &mut text);
+        // far under the text: the end
+        let at = egui::pos2(250.0, 500.0);
+        frame(vec![egui::Event::PointerMoved(at)], &mut text);
+        frame(vec![click(at.x, at.y, true)], &mut text);
+        frame(vec![click(at.x, at.y, false)], &mut text);
+        frame(vec![], &mut text);
+        assert!(ctx.memory(|m| m.has_focus(id)));
+        assert_eq!(saved_selection(&ctx, id), Some((text.chars().count(), text.chars().count())));
+        frame(vec![egui::Event::Text("!".into())], &mut text);
+        assert!(text.ends_with("fin!"));
+        // out of a table, Tab is a tab
+        frame(vec![press(Key::Tab, Modifiers::NONE)], &mut text);
+        assert!(text.ends_with("fin!\t"), "{text:?}");
+        // in the margin, on the first line's left: its start, which is in the table
+        let at = egui::pos2(20.0, 5.0);
+        frame(vec![egui::Event::PointerMoved(at)], &mut text);
+        frame(vec![click(at.x, at.y, true)], &mut text);
+        frame(vec![click(at.x, at.y, false)], &mut text);
+        // (one frame more: the field takes the Tab key from the frame after it has the focus)
+        frame(vec![], &mut text);
+        assert_eq!(saved_selection(&ctx, id), Some((0, 0)));
+        let selected = |text: &str| {
+            let (a, b) = saved_selection(&ctx, id).unwrap();
+            text.chars().skip(a).take(b - a).collect::<String>()
+        };
+        for cell in ["b", "c", "d"] {
+            frame(vec![press(Key::Tab, Modifiers::NONE)], &mut text);
+            assert_eq!(selected(&text), cell, "{text}");
+        }
+        frame(vec![press(Key::Tab, Modifiers::SHIFT)], &mut text);
+        assert_eq!(selected(&text), "c");
+        assert!(text.starts_with("| a   | b   |\n|-----|-----|\n| c   | d   |\nfin!"), "{text}");
+        // typed fast: letters, Tab, letters, Tab, in one frame — each word in its cell
+        let word = |w: &str| egui::Event::Text(w.into());
+        let tab = || press(Key::Tab, Modifiers::NONE);
+        frame(vec![word("Loyer"), tab(), word("250"), tab(), word("Eau")], &mut text);
+        for _ in 0..4 {
+            frame(vec![], &mut text);
+        }
+        assert!(text.contains("| Loyer | 250 |\n| Eau"), "{text}");
     }
 
     #[test]

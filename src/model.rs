@@ -9,7 +9,7 @@ pub fn now() -> i64 {
     chrono::Local::now().timestamp()
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Note {
     pub id: u64,
     pub text: String,
@@ -92,7 +92,8 @@ impl Note {
         let mut fences = Fences::default();
         for l in lines {
             let p = match fences.feed(l) {
-                LineKind::Text => strip_markdown_line(l),
+                // (a table's line: its words, not its bars)
+                LineKind::Text => crate::table::words(l).unwrap_or_else(|| strip_markdown_line(l)),
                 LineKind::Fence => continue,
                 LineKind::Code => l.trim().to_string(),
             };
@@ -223,6 +224,57 @@ pub fn strip_markdown_line(line: &str) -> String {
     crate::markdown::plain(t).trim().to_string()
 }
 
+/// A text as it is searched: neither capitals nor accents count ("Élodie" is found by
+/// "elodie", and the other way round), nor how an accent is written (one letter, or a letter
+/// and a mark). The Latin letters of the common languages; the other scripts keep theirs.
+pub fn fold(s: &str) -> String {
+    const PLAIN: [(&str, &str); 28] = [
+        ("àáâãäåāăąǎạảấầẩẫậắằẳẵặ", "a"),
+        ("çćĉċč", "c"),
+        ("ďđ", "d"),
+        ("èéêëēĕėęěẹẻẽếềểễệ", "e"),
+        ("ĝğġģǧ", "g"),
+        ("ĥħ", "h"),
+        ("ìíîïĩīĭįıǐỉị", "i"),
+        ("ĵ", "j"),
+        ("ķ", "k"),
+        ("ĺļľŀł", "l"),
+        ("ñńņňŋ", "n"),
+        ("òóôõöøōŏőǒơọỏốồổỗộớờởỡợ", "o"),
+        ("ŕŗř", "r"),
+        ("śŝşšș", "s"),
+        ("ţťŧț", "t"),
+        ("ùúûüũūŭůűųǔưụủứừửữự", "u"),
+        ("ŵ", "w"),
+        ("ýÿŷỳỵỷỹ", "y"),
+        ("źżž", "z"),
+        ("æ", "ae"),
+        ("œ", "oe"),
+        ("ß", "ss"),
+        ("ɓ", "b"),
+        ("ɗ", "d"),
+        ("ɛ", "e"),
+        ("ɔ", "o"),
+        ("’ʼ", "'"),
+        ("\u{a0}\u{202f}", " "),
+    ];
+    static MAP: std::sync::OnceLock<std::collections::HashMap<char, &'static str>> = std::sync::OnceLock::new();
+    let map = MAP.get_or_init(|| PLAIN.iter().flat_map(|(from, to)| from.chars().map(move |c| (c, *to))).collect());
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars().flat_map(char::to_lowercase) {
+        match c {
+            _ if c.is_ascii() => out.push(c),
+            // (a mark written after its letter)
+            '\u{300}'..='\u{36f}' => {}
+            _ => match map.get(&c) {
+                Some(plain) => out.push_str(plain),
+                None => out.push(c),
+            },
+        }
+    }
+    out
+}
+
 fn is_tag_char(c: char) -> bool {
     c.is_alphanumeric() || c == '/' || c == '-' || c == '_'
 }
@@ -326,6 +378,11 @@ pub enum EditorFont {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Settings {
     pub theme: usize,
+    /// Follow the desktop: Grassfield's light or dark theme, with its accent. Libraries
+    /// saved before this existed hold none: one still on the first theme, which was the
+    /// default, follows; one whose theme was chosen keeps it.
+    #[serde(default)]
+    pub follow_system: Option<bool>,
     pub font_size: f32,
     pub line_width: f32,
     pub line_spacing: f32,
@@ -397,10 +454,22 @@ fn legacy_language() -> Option<crate::i18n::Lang> {
     Some(crate::i18n::Lang::Fr)
 }
 
+impl Settings {
+    pub fn follows_system(&self) -> bool {
+        self.follow_system.unwrap_or(self.theme == 0)
+    }
+
+    pub fn choose_theme(&mut self, theme: usize) {
+        self.theme = theme;
+        self.follow_system = Some(false);
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: 0,
+            follow_system: Some(true),
             font_size: 16.0,
             line_width: 720.0,
             line_spacing: 1.0,
@@ -432,13 +501,17 @@ pub fn fingerprint(s: &str) -> u64 {
     s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// Largest library read.
+pub const MAX_LIBRARY: u64 = 1 << 30;
+
 /// What was found where the notes are kept.
 pub enum Loaded {
     Ready(Box<Library>),
     /// no library yet: a first start
     Missing,
-    /// there is one, but it cannot be read: it must never be written over
-    Unreadable(String),
+    /// there is one, but it cannot be read (or it is gone while its copies are there):
+    /// nothing is written before the person has answered
+    Unreadable(Box<crate::rescue::Damaged>),
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -463,6 +536,9 @@ pub struct Library {
     /// unless they are restored.
     #[serde(default)]
     pub sync_erased: BTreeSet<u64>,
+    /// Notes erased for good that the daily copies may still hold (see `save`).
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub erasing: BTreeSet<u64>,
     /// Empty pictures (and scanned PDFs) were read again since their reader is installed.
     #[serde(default)]
     pub read_images: bool,
@@ -504,7 +580,7 @@ impl Filter {
             Filter::Pinned => crate::i18n::tr("Épinglées").into(),
             Filter::Untagged => crate::i18n::tr("Sans tag").into(),
             Filter::Todo => crate::i18n::tr("À faire").into(),
-            Filter::Today => crate::i18n::tr("Aujourd'hui").into(),
+            Filter::Today => crate::i18n::tr("Aujourd’hui").into(),
             Filter::Archive => crate::i18n::tr("Archives").into(),
             Filter::Trash => crate::i18n::tr("Corbeille").into(),
             Filter::Tag(t) => format!("#{t}"),
@@ -557,50 +633,46 @@ impl Library {
     /// Read the saved library. A file that is there but cannot be read (permissions, a
     /// damaged disk, a value written by a newer version) is reported, never replaced.
     pub fn load() -> Loaded {
-        let p = Self::data_path();
-        let bytes = match std::fs::read(&p) {
+        let bytes = match crate::safefs::read_regular(&Self::data_path(), crate::safefs::Links::Follow, MAX_LIBRARY) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
-            Err(e) => return Loaded::Unreadable(crate::safefs::reason(&e)),
-        };
-        let text = match String::from_utf8(bytes) {
-            Ok(t) => t,
-            Err(e) => return Loaded::Unreadable(e.to_string()),
-        };
-        match serde_json::from_str::<Library>(&text) {
-            Ok(mut lib) => {
-                // libraries saved before repositories were told apart: what they remember is
-                // about the repository in their settings
-                if lib.synced_with.is_empty() && !lib.synced_ids.is_empty() {
-                    lib.synced_with = lib.settings.sync.target();
-                }
-                Loaded::Ready(Box::new(lib))
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return crate::rescue::gone(&e).map_or(Loaded::Missing, |d| Loaded::Unreadable(Box::new(d)));
             }
-            Err(e) => Loaded::Unreadable(e.to_string()),
+            Err(e) => return Loaded::Unreadable(Box::new(crate::rescue::damaged(crate::safefs::reason(&e), None))),
+        };
+        match Self::parse(&bytes) {
+            Ok(lib) => Loaded::Ready(Box::new(lib)),
+            Err(e) => Loaded::Unreadable(Box::new(crate::rescue::damaged(e.to_string(), Some(&bytes)))),
         }
+    }
+
+    /// The library written in `json`.
+    pub fn parse(json: &[u8]) -> serde_json::Result<Library> {
+        let mut lib: Library = serde_json::from_slice(json)?;
+        // libraries saved before repositories were told apart: what they remember is about
+        // the repository in their settings
+        if lib.synced_with.is_empty() && !lib.synced_ids.is_empty() {
+            lib.synced_with = lib.settings.sync.target();
+        }
+        Ok(lib)
     }
 
     /// Put an unreadable library aside under a dated name, so a new one can be started.
     /// Returns where it went.
     pub fn set_unreadable_aside() -> std::io::Result<PathBuf> {
-        let p = Self::data_path();
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-        for k in 1..100 {
-            let ext = if k == 1 { format!("json.{stamp}.bak") } else { format!("json.{stamp}-{k}.bak") };
-            let to = p.with_extension(ext);
-            if std::fs::symlink_metadata(&to).is_err() {
-                std::fs::rename(&p, &to)?;
-                return Ok(to);
-            }
-        }
-        Err(std::io::ErrorKind::AlreadyExists.into())
+        let to = free_name("bak").ok_or(std::io::ErrorKind::AlreadyExists)?;
+        std::fs::rename(Self::data_path(), &to)?;
+        Ok(to)
     }
 
-    /// Delete the notes for good, with their documents.
+    /// Delete the notes for good, with their documents. They leave the daily copies too, at
+    /// the next save.
     pub fn erase(&mut self, gone: impl Fn(&Note) -> bool) -> usize {
         let before = self.notes.len();
+        let erasing = &mut self.erasing;
         self.notes.retain(|n| {
             if gone(n) {
+                erasing.insert(n.id);
                 let dir = Self::attachment_dir(n.id);
                 if crate::safefs::is_real_dir(&dir) {
                     let _ = std::fs::remove_dir_all(dir);
@@ -677,11 +749,28 @@ impl Library {
         }
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Save the notes. Those erased for good then leave the daily copies: a copy that cannot
+    /// be written again (a full disk) stays as it is, and is tried at each save until it can.
+    pub fn save(&mut self) -> std::io::Result<()> {
+        // (a note erased here may have come back from another computer, where it was changed)
+        let here: BTreeSet<u64> = self.notes.iter().map(|n| n.id).collect();
+        self.erasing.retain(|id| !here.contains(id));
+        self.write()?;
+        if !self.erasing.is_empty() && crate::rescue::forget(&self.erasing) {
+            self.erasing.clear();
+            // (the list alone changes: the next save would do as well)
+            let _ = self.write();
+        }
+        Ok(())
+    }
+
+    fn write(&self) -> std::io::Result<()> {
         let p = Self::data_path();
         Self::ensure_data_dir()?;
         let s = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::safefs::write_atomic(&p, s.as_bytes(), 0o600)
+        crate::safefs::write_atomic(&p, s.as_bytes(), 0o600)?;
+        crate::rescue::keep_copy(s.as_bytes());
+        Ok(())
     }
 
     pub fn new_note(&mut self, text: String) -> u64 {
@@ -798,7 +887,7 @@ impl Library {
 
     /// Notes visible in the list for a filter and a search query, sorted.
     pub fn visible(&self, filter: &Filter, query: &str) -> Vec<u64> {
-        let terms: Vec<String> = query.split_whitespace().map(|s| s.to_lowercase()).collect();
+        let terms: Vec<String> = query.split_whitespace().map(fold).collect();
         let mut v: Vec<&Note> = self
             .notes
             .iter()
@@ -807,18 +896,19 @@ impl Library {
                 if terms.is_empty() {
                     return true;
                 }
-                let mut lower = n.text.to_lowercase();
+                let mut plain = fold(&n.text);
                 for a in &n.attachments {
-                    lower.push('\n');
-                    lower.push_str(&a.name.to_lowercase());
-                    lower.push('\n');
-                    lower.push_str(&a.text.to_lowercase());
+                    plain.push('\n');
+                    plain.push_str(&fold(&a.name));
+                    plain.push('\n');
+                    plain.push_str(&fold(&a.text));
                 }
                 terms.iter().all(|t| {
                     if let Some(tag) = t.strip_prefix('#') {
-                        !tag.is_empty() && tag_matches(&self.tags_of(n), tag)
+                        let tags = self.tags_of(n).iter().map(|t| fold(t)).collect();
+                        !tag.is_empty() && tag_matches(&tags, tag)
                     } else {
-                        lower.contains(t.as_str())
+                        plain.contains(t.as_str())
                     }
                 })
             })
@@ -828,7 +918,7 @@ impl Library {
             b.pinned.cmp(&a.pinned).then_with(|| match sort {
                 SortMode::Modified => b.modified.cmp(&a.modified),
                 SortMode::Created => b.created.cmp(&a.created),
-                SortMode::Title => a.title().to_lowercase().cmp(&b.title().to_lowercase()),
+                SortMode::Title => fold(&a.title()).cmp(&fold(&b.title())),
             })
         });
         v.into_iter().map(|n| n.id).collect()
@@ -939,6 +1029,16 @@ impl Library {
     }
 }
 
+/// A dated name beside the library that nothing has: "library.json.20261225-101500.bak".
+pub fn free_name(end: &str) -> Option<PathBuf> {
+    let p = Library::data_path();
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    (1..100)
+        .map(|k| if k == 1 { format!("json.{stamp}.{end}") } else { format!("json.{stamp}-{k}.{end}") })
+        .map(|ext| p.with_extension(ext))
+        .find(|to| std::fs::symlink_metadata(to).is_err())
+}
+
 /// Copy the documents of a note to another one; returns those that made it.
 pub fn copy_attachments(from: u64, to: u64, list: Vec<Attachment>) -> Vec<Attachment> {
     let (src, dst) = (Library::attachment_dir(from), Library::attachment_dir(to));
@@ -957,11 +1057,16 @@ pub fn copy_attachments(from: u64, to: u64, list: Vec<Attachment>) -> Vec<Attach
         .collect()
 }
 
+/// A text with plain apostrophes and spaces: the examples of earlier versions had those.
+fn typed(s: &str) -> String {
+    s.replace('’', "'").replace(['\u{a0}', '\u{202f}'], " ")
+}
+
 /// An example note nobody touched: never worth sending to a repository that has notes.
 pub fn is_untouched_sample(n: &Note) -> bool {
     n.state_modified == 0
         && n.attachments.is_empty()
-        && SAMPLES_EN.iter().chain(SAMPLES_FR.iter()).any(|(text, _, _)| *text == n.text)
+        && SAMPLES_EN.iter().chain(SAMPLES_FR.iter()).any(|(text, _, _)| typed(text) == typed(&n.text))
 }
 
 /// Tag spans across a whole multi-line text (byte offsets into the text).
@@ -992,7 +1097,7 @@ pub fn format_date(ts: i64) -> String {
     let today = chrono::Local::now().date_naive();
     let d = dt.date_naive();
     if d == today {
-        dt.format("%H:%M").to_string()
+        clock_time(&dt)
     } else if Some(d) == today.pred_opt() {
         crate::i18n::tr("Hier").to_string()
     } else if (0..7).contains(&(today - d).num_days()) {
@@ -1008,13 +1113,25 @@ pub fn format_date(ts: i64) -> String {
         use chrono::Datelike;
         days[d.weekday().num_days_from_monday() as usize].to_string()
     } else {
-        dt.format(crate::i18n::tr("%d/%m/%Y")).to_string()
+        format_day(d)
     }
+}
+
+pub fn format_day(d: chrono::NaiveDate) -> String {
+    d.format(crate::i18n::tr("%d/%m/%Y")).to_string()
+}
+
+/// "15:58", or "3:58 PM" where the rest of the screen writes the time so.
+fn clock_time(dt: &chrono::DateTime<chrono::Local>) -> String {
+    dt.format(if crate::system::twelve_hours() { "%-I:%M %p" } else { "%H:%M" }).to_string()
 }
 
 pub fn format_full_date(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0)
-        .map(|d| d.with_timezone(&chrono::Local).format(crate::i18n::tr("%d/%m/%Y à %H:%M")).to_string())
+        .map(|d| {
+            let d = d.with_timezone(&chrono::Local);
+            crate::i18n::trf("{day} à {time}", &[("day", &format_day(d.date_naive())), ("time", &clock_time(&d))])
+        })
         .unwrap_or_default()
 }
 
@@ -1055,7 +1172,7 @@ const SAMPLES_EN: [(&str, i64, bool); 6] = [
 /// Example notes in French.
 const SAMPLES_FR: [(&str, i64, bool); 6] = [
     (
-        "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l'ouvrir).\n\n#bienvenue",
+        "# Bienvenue dans Grassfield Notes\n\nUn carnet calme pour vos idées, écrit en **Markdown**. Tout ce que vous tapez est mis en forme en direct.\n\n## Pour commencer\n- [x] Ouvrir Grassfield Notes\n- [ ] Écrire une première note avec **Ctrl+N**\n- [ ] Ajouter un tag comme #idées ou #travail/projets\n- [ ] Cliquer sur une case pour la cocher\n\n## Mise en forme\nDu texte en **gras**, en *italique*, ~~barré~~, ==surligné== ou du `code en ligne`.\n\n> Les citations ressortent avec une barre verte.\n\nReliez vos notes entre elles avec [[Idées de jardin]] (Ctrl+clic pour l’ouvrir).\n\n#bienvenue",
         0,
         true,
     ),
@@ -1065,7 +1182,7 @@ const SAMPLES_FR: [(&str, i64, bool); 6] = [
         false,
     ),
     (
-        "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l'équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
+        "# Réunion produit — lundi\n\n## Ordre du jour\n1. Retour sur la version 1.2\n2. Priorités du trimestre\n3. Questions ouvertes\n\n## Actions\n- [ ] Envoyer le compte rendu à l’équipe\n- [ ] Préparer la démo de vendredi\n- [x] Réserver la salle\n\n#travail/réunions",
         7200,
         false,
     ),
@@ -1075,12 +1192,12 @@ const SAMPLES_FR: [(&str, i64, bool); 6] = [
         false,
     ),
     (
-        "# Extrait de code utile\n\nPour compter les lignes d'un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l'équipe.\n\n#travail/projets #code",
+        "# Extrait de code utile\n\nPour compter les lignes d’un fichier :\n\n```\nwc -l notes.md\n```\n\nPenser à le noter dans le wiki de l’équipe.\n\n#travail/projets #code",
         86400 * 2,
         false,
     ),
     (
-        "# Lectures de l'été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lecture",
+        "# Lectures de l’été\n\n- *Le Jardin des Plantes*\n- Un roman policier léger\n- Un essai sur la marche en forêt\n\nObjectif : un livre toutes les deux semaines.\n\n#lecture",
         86400 * 5,
         false,
     ),
